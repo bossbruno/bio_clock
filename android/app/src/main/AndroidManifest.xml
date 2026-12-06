@@ -1,8 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="true" />
     <application
-        android:label="bio_clock"
+        android:allowBackup="false"
+        android:label="BioClock"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <activity android:name=".FaceCapture" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -1,16 +1,19 @@
-# bio_clock
+# BioClock
 
-BioClock is a Flutter attendance app that uses on-device face recognition to let staff clock in and out on a shared Android phone or tablet. Staff enrol using the front camera, and the app records arrival and departure times in a local attendance history that works offline.
+Android-first Flutter attendance pilot for a shared phone or tablet (Android 7.0 / API 24 or newer). Use **Enrol** to enter a staff ID and name and capture three views with the front camera. **Clock** scans a face and asks the employee to confirm the proposed arrival or departure. **History** lists open and completed visits.
 
-## Getting Started
+## Run on Android
 
-This project is a starting point for a Flutter application.
+Use Flutter 3.32.8 or a compatible Dart 3.8+ Flutter SDK, an Android SDK, and a physical Android device with a front camera.
 
-A few resources to get you started if this is your first Flutter project:
+```sh
+flutter pub get
+flutter test
+flutter run
+```
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
+The first Android build needs internet access for Gradle dependencies and two OpenCV Zoo models (about 39 MB total). The build verifies both model hashes and bundles them in the APK. Capture, matching, staff templates, and visit history work offline after installation. Camera permission is requested on first capture.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Flutter handles attendance screens. CameraX selects the front lens. YuNet detects a single face and SFace extracts a normalised embedding on Android. SQLite stores the templates and visits locally. Model notices ship under Android assets/licenses.
+
+The pilot does not check liveness. Before operational use, measure missed and incorrect matches with enrolled and unenrolled people under normal kiosk lighting and review the pretrained model terms. The enrolment screen is currently available to anyone using the pilot.
