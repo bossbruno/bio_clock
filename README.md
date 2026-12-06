@@ -17,3 +17,7 @@ The first Android build needs internet access for Gradle dependencies and two Op
 Flutter handles attendance screens. CameraX selects the front lens. YuNet detects a single face and SFace extracts a normalised embedding on Android. SQLite stores the templates and visits locally. Model notices ship under Android assets/licenses.
 
 The pilot does not check liveness. Before operational use, measure missed and incorrect matches with enrolled and unenrolled people under normal kiosk lighting and review the pretrained model terms. The enrolment screen is currently available to anyone using the pilot.
+
+## Phone verification
+
+Follow [the physical-device checklist](docs/phone-pilot-checklist.md) for restart persistence, clock-in/out, cancellation, unknown-person rejection, and repeat indoor scans. Debug builds expose stage diagnostics in Android Studio Logcat with `tag:BioClockPilot`. Physical recognition accuracy is still unverified.

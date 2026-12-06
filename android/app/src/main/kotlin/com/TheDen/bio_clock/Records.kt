@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import java.nio.ByteBuffer
 
 internal class Records(ctx: Context) : SQLiteOpenHelper(ctx, "bioclock.db", null, 1) {
+    private val context = ctx.applicationContext
     override fun onConfigure(db: SQLiteDatabase) = db.setForeignKeyConstraintsEnabled(true)
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE staff(id TEXT PRIMARY KEY COLLATE NOCASE, name TEXT NOT NULL)")
@@ -20,9 +21,15 @@ internal class Records(ctx: Context) : SQLiteOpenHelper(ctx, "bioclock.db", null
     private fun ranked(probe: FloatArray): List<Map.Entry<String, Double>> {
         val best = mutableMapOf<String, Double>()
         readableDatabase.rawQuery("SELECT staff,vector FROM samples", null).use { c ->
+            PilotDiagnostics.event(context, "storage", "loaded_samples=${c.count}")
             while (c.moveToNext()) {
                 val id = c.getString(0)
-                val buffer = ByteBuffer.wrap(c.getBlob(1))
+                val blob = c.getBlob(1)
+                if (blob.size != 512) {
+                    PilotDiagnostics.event(context, "storage", "invalid_sample_bytes=${blob.size}")
+                    error("Stored face sample is invalid.")
+                }
+                val buffer = ByteBuffer.wrap(blob)
                 val value = score(probe, FloatArray(128) { buffer.float })
                 best[id] = maxOf(best[id] ?: -1.0, value)
             }
@@ -47,13 +54,17 @@ internal class Records(ctx: Context) : SQLiteOpenHelper(ctx, "bioclock.db", null
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+        PilotDiagnostics.event(context, "storage", "enrolment_committed samples=${vectors.size}")
     }
     fun recognise(probe: FloatArray): Map<String, Any?> {
         val ranks = ranked(probe)
         require(ranks.isNotEmpty()) { "Enrol a staff member first." }
         val first = ranks.first()
+        PilotDiagnostics.event(context, "matching",
+            "candidates=${ranks.size} best=${first.value} runner_up=${ranks.getOrNull(1)?.value} cutoff=$cutoff margin=0.06")
         require(first.value >= cutoff && (ranks.size == 1 || first.value - ranks[1].value >= 0.06)) { "Face match uncertain. Try again." }
         val name = readableDatabase.rawQuery("SELECT name FROM staff WHERE id=?", arrayOf(first.key)).use { it.moveToFirst(); it.getString(0) }
+        PilotDiagnostics.event(context, "matching", "accepted")
         return mapOf("id" to first.key, "name" to name, "visit" to openVisit(first.key))
     }
     private fun openVisit(id: String) = readableDatabase.rawQuery("SELECT seq FROM visits WHERE staff=? AND departure IS NULL", arrayOf(id)).use {

@@ -59,9 +59,13 @@ class FaceCapture : ComponentActivity() {
                 val feed = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
                 val shot = ImageCapture.Builder().build()
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, feed, shot)
+                PilotDiagnostics.event(this, "camera", "bound lens=front")
                 camera = shot
                 button.isEnabled = true
-            } catch (e: Exception) { status.text = "Could not open the front camera." }
+            } catch (e: Exception) {
+                PilotDiagnostics.event(this, "camera", "bind_failed type=${e.javaClass.simpleName}")
+                status.text = "Could not open the front camera."
+            }
         }, ContextCompat.getMainExecutor(this))
     }
 
@@ -87,6 +91,7 @@ class FaceCapture : ComponentActivity() {
                 }
                 override fun onError(error: ImageCaptureException) {
                     file.delete()
+                    PilotDiagnostics.event(applicationContext, "capture", "failed code=${error.imageCaptureError}")
                     retry("Capture failed. Try again.")
                 }
             })
