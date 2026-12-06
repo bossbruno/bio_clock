@@ -56,3 +56,18 @@ photos or the database for this initial diagnosis.
 Report false matches separately from missed matches. Do not lower a threshold
 based only on a missed match. This pilot has no liveness check; a successful test
 does not establish spoof resistance. External fingerprint support is out of scope.
+
+## Scan animation
+
+- Before capture, verify the white oval guide appears above the front-camera preview.
+- Tap Capture face: the guide turns teal, a line sweeps through it, and the button
+  reads Checking face and stays disabled while the captured image is processed.
+  Fast captures may finish before a full sweep; no artificial delay is added.
+- On a failed capture (for example, no face), the animation stops and Capture face
+  becomes available again. On success, the capture screen closes as before.
+- Background and reopen the capture screen; verify the preview and guide resume
+  without a crash. Check portrait and landscape on your phone/tablet.
+- With Android's Animator duration scale set to Animation off, verify the processing
+  guide is static and the Checking face text still communicates the state.
+
+The oval is a positioning aid, not live face tracking or a liveness indicator.

@@ -16,6 +16,7 @@ import java.util.concurrent.Executors
 
 class FaceCapture : ComponentActivity() {
     private lateinit var preview: PreviewView
+    private lateinit var scanOverlay: FaceScanOverlay
     private lateinit var status: TextView
     private lateinit var button: Button
     private var camera: ImageCapture? = null
@@ -23,9 +24,14 @@ class FaceCapture : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        preview = PreviewView(this)
+        preview = PreviewView(this).apply {
+            // TextureView lets the guide reliably composite above the camera feed.
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        }
+        scanOverlay = FaceScanOverlay(this)
         status = TextView(this).apply {
             text = intent.getStringExtra("prompt")
+            accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
             setPadding(24, 24, 24, 24)
         }
         button = Button(this).apply {
@@ -37,7 +43,10 @@ class FaceCapture : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true
             addView(status)
-            addView(preview, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(FrameLayout(this@FaceCapture).apply {
+                addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                addView(scanOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(button)
         })
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
@@ -73,32 +82,50 @@ class FaceCapture : ComponentActivity() {
         val shot = camera ?: return
         button.isEnabled = false
         status.text = "Checking face…"
-        val file = File.createTempFile("face-", ".jpg", cacheDir)
-        shot.targetRotation = preview.display.rotation
-        shot.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(), worker,
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    try {
-                        val vector = FaceModel.extract(applicationContext, file)
-                        runOnUiThread {
-                            if (!isDestroyed && !isFinishing) {
-                                setResult(RESULT_OK, Intent().putExtra("vector", vector))
-                                finish()
+        button.text = "Checking face…"
+        scanOverlay.setProcessing(true)
+        val file = try {
+            File.createTempFile("face-", ".jpg", cacheDir)
+        } catch (e: Exception) {
+            retry("Could not prepare capture. Try again.")
+            return
+        }
+        try {
+            shot.targetRotation = preview.display.rotation
+            shot.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(), worker,
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                        try {
+                            val vector = FaceModel.extract(applicationContext, file)
+                            runOnUiThread {
+                                if (!isDestroyed && !isFinishing) {
+                                    scanOverlay.setProcessing(false)
+                                    setResult(RESULT_OK, Intent().putExtra("vector", vector))
+                                    finish()
+                                }
                             }
-                        }
-                    } catch (e: Exception) { retry(e.message ?: "Could not process capture.") }
-                    finally { file.delete() }
-                }
-                override fun onError(error: ImageCaptureException) {
-                    file.delete()
-                    PilotDiagnostics.event(applicationContext, "capture", "failed code=${error.imageCaptureError}")
-                    retry("Capture failed. Try again.")
-                }
-            })
+                        } catch (e: Exception) { retry(e.message ?: "Could not process capture.") }
+                        finally { file.delete() }
+                    }
+                    override fun onError(error: ImageCaptureException) {
+                        file.delete()
+                        PilotDiagnostics.event(applicationContext, "capture", "failed code=${error.imageCaptureError}")
+                        retry("Capture failed. Try again.")
+                    }
+                })
+        } catch (e: Exception) {
+            file.delete()
+            retry("Capture failed. Try again.")
+        }
     }
 
     private fun retry(message: String) = runOnUiThread {
-        if (!isDestroyed) { status.text = message; button.isEnabled = true }
+        if (!isDestroyed && !isFinishing) {
+            scanOverlay.setProcessing(false)
+            status.text = message
+            button.text = "Capture face"
+            button.isEnabled = true
+        }
     }
 
     override fun onDestroy() { worker.shutdown(); super.onDestroy() }
