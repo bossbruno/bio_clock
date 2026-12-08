@@ -71,3 +71,26 @@ does not establish spoof resistance. External fingerprint support is out of scop
   guide is static and the Checking face text still communicates the state.
 
 The oval is a positioning aid, not live face tracking or a liveness indicator.
+
+## Android 16 KB compatibility
+
+OpenCV 4.12.0 replaces the 4.10.0 native binaries. Its official Maven AAR's
+arm64-v8a and x86_64 OpenCV and C++ runtime LOAD segments were inspected and
+all have 16384-byte alignment. No recognition thresholds or models changed.
+
+After building, run:
+
+```sh
+python3 tool/check_android_16kb.py build/app/outputs/flutter-apk/app-debug.apk
+```
+
+CI runs this on the final debug APK, including Flutter and CameraX libraries,
+checking ELF LOAD alignment and ZIP alignment for uncompressed libraries. Run
+the same command against a release APK before distribution. Passing static
+checks does not replace runtime testing on a 16 KB device.
+
+Install the updated build over the existing app to preserve enrolments. Verify
+the compatibility warning no longer appears, then test enrolment, recognition,
+clock-in/out and cancellation. If the warning persists, capture its library list
+and confirm the APK came from this branch. Do not use Don't Show Again or a
+release build as a substitute for fixing alignment.

@@ -25,6 +25,8 @@ jobs:
       - run: flutter analyze
       - run: flutter test
       - run: flutter build apk --debug
+      - name: Verify native 16 KB compatibility
+        run: python3 tool/check_android_16kb.py build/app/outputs/flutter-apk/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
           name: bioclock-android-debug
