@@ -16,7 +16,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.HttpsURLConnection
 
 /** Credentials stay encrypted in app-private storage; payloads never include face templates. */
-internal class AttendanceSync(private val context: Context) {
+internal class AttendanceSync(private val context: Context, private val db: Records) {
     companion object { const val ORIGIN = "https://bioclock-admin-bossbruno.kwakye105.chatgpt.site" }
     private val prefs = context.getSharedPreferences("attendance_sync", Context.MODE_PRIVATE)
     private val executor = Executors.newSingleThreadExecutor()
@@ -53,15 +53,13 @@ internal class AttendanceSync(private val context: Context) {
     }
     fun status(): Map<String, Any?> {
         val value = try { config() } catch (e: Exception) { null }
-        val db=Records(context)
-        return try { mapOf("connected" to (value!=null), "device" to value?.optString("name"), "location" to value?.optString("location"),
-            "pending" to db.pendingCount(), "running" to running.get(), "message" to prefs.getString("message", "Not connected to the admin website.")) } finally { db.close() }
+        return mapOf("connected" to (value!=null), "device" to value?.optString("name"), "location" to value?.optString("location"),
+            "pending" to db.pendingCount(), "running" to running.get(), "message" to prefs.getString("message", "Not connected to the admin website."))
     }
     @Synchronized fun kick() {
         if (!running.compareAndSet(false,true)) return
         executor.execute {
-            val db=Records(context)
-            try {
+                try {
                 val value=config() ?: return@execute
                 for ((id,payload) in db.pendingSync()) {
                     val connection=URL("$ORIGIN/api/kiosk/events").openConnection() as HttpsURLConnection
@@ -90,8 +88,8 @@ internal class AttendanceSync(private val context: Context) {
             } catch (e: Exception) {
                 val safe = if(e is IllegalStateException) e.message else "Could not connect. Attendance is saved and will retry while the app is open."
                 prefs.edit().putString("message",safe).apply()
-            } finally { db.close();running.set(false) }
+            } finally { running.set(false) }
         }
     }
-    fun close(){executor.shutdown()}
+    fun close(){executor.execute { db.close() };executor.shutdown()}
 }

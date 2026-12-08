@@ -9,7 +9,7 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     private var pending: MethodChannel.Result? = null
     private val db by lazy { Records(applicationContext) }
-    private val sync by lazy { AttendanceSync(applicationContext) }
+    private val sync by lazy { AttendanceSync(applicationContext, db) }
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val retrySync = object : Runnable {
         override fun run() { sync.kick(); handler.postDelayed(this, 60000) }
@@ -62,5 +62,5 @@ class MainActivity : FlutterActivity() {
             pending = null
         }
     }
-    override fun onDestroy() { handler.removeCallbacks(retrySync); sync.close(); worker.execute { db.close() }; worker.shutdown(); super.onDestroy() }
+    override fun onDestroy() { handler.removeCallbacks(retrySync); worker.execute { sync.close() }; worker.shutdown(); super.onDestroy() }
 }
