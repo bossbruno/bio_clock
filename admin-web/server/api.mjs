@@ -1,4 +1,4 @@
-import { validateEvent, digest } from './validation.mjs';
+import { validateEvent, validateWorker, digest } from './validation.mjs';
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
 async function body(req){if(!req.headers.get('content-type')?.includes('application/json'))throw Error('JSON required.');const text=await req.text();if(text.length>12000)throw Error('Request too large.');return JSON.parse(text);}
 async function handle(req, config){
@@ -9,9 +9,20 @@ async function handle(req, config){
   if(token.length<40||token.length>200)return json({error:'Device authorization required.'},401);
   const device=await DB.prepare('SELECT * FROM devices WHERE token_hash=? AND revoked=0').bind(await digest(token)).first();
   if(!device)return json({error:'Device is not registered or has been revoked.'},401);
-  const event=validateEvent(await body(req));const hash=await digest(JSON.stringify(event));
+  const data=await body(req);
+  const event=data.type==='worker'?validateWorker(data):validateEvent(data);const hash=await digest(JSON.stringify(event));
   const previous=await DB.prepare('SELECT device,digest FROM sync_events WHERE id=?').bind(event.id).first();
   if(previous)return previous.device===device.id&&previous.digest===hash?json({accepted:event.id}):json({error:'Event identity conflict.'},409);
+  if(event.type==='worker') {
+   const now=new Date().toISOString();
+   await DB.batch([
+    DB.prepare("INSERT INTO workers(id,name,department,location,created_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET department=excluded.department,location=excluded.location WHERE workers.name=excluded.name AND (workers.department='' OR workers.department=excluded.department) AND (workers.location='' OR workers.location=excluded.location)").bind(event.workerId,event.workerName,event.department,event.location,now),
+    DB.prepare('INSERT INTO sync_events(id,device,digest,received_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM workers WHERE id=? AND name=? AND department=? AND location=?) ON CONFLICT(id) DO NOTHING').bind(event.id,device.id,hash,now,event.workerId,event.workerName,event.department,event.location),
+    DB.prepare('UPDATE devices SET last_seen=? WHERE id=?').bind(now,device.id),
+   ]);
+   const stored=await DB.prepare('SELECT device,digest FROM sync_events WHERE id=?').bind(event.id).first();
+   return stored&&stored.device===device.id&&stored.digest===hash?json({accepted:event.id}):json({error:'Worker details conflict. Use the same details on every kiosk.'},409);
+  }
   const visit=await DB.prepare('SELECT * FROM visits WHERE id=?').bind(event.visitId).first();
   if(visit&&(visit.device!==device.id||visit.worker!==event.workerId||visit.arrival!==event.arrival||(visit.revision===event.revision&&visit.departure!==event.departure)))return json({error:'Visit conflict; contact the administrator.'},409);
   const worker=await DB.prepare('SELECT name FROM workers WHERE id=?').bind(event.workerId).first();
@@ -32,7 +43,7 @@ async function handle(req, config){
  if(req.method!=='GET'&&req.headers.get('origin')!==url.origin)return json({error:'Same-origin request required.'},403);
  if(path==='/api/admin/state'&&req.method==='GET'){
   const [workers,visits,devices,audit]=await Promise.all([
-   DB.prepare('SELECT id,name FROM workers ORDER BY name').all(),
+   DB.prepare('SELECT id,name,department,location FROM workers ORDER BY name').all(),
    DB.prepare('SELECT v.*,d.name AS device_name,d.location FROM visits v JOIN devices d ON d.id=v.device ORDER BY arrival DESC LIMIT 10000').all(),
    DB.prepare('SELECT id,name,location,revoked,last_seen FROM devices ORDER BY created_at').all(),
    DB.prepare('SELECT action,at FROM audit ORDER BY at DESC LIMIT 100').all(),

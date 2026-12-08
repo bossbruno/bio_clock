@@ -8,11 +8,11 @@ import java.nio.ByteBuffer
 import java.util.UUID
 import org.json.JSONObject
 
-internal class Records(ctx: Context) : SQLiteOpenHelper(ctx, "bioclock.db", null, 2) {
+internal class Records(ctx: Context) : SQLiteOpenHelper(ctx, "bioclock.db", null, 3) {
     private val context = ctx.applicationContext
     override fun onConfigure(db: SQLiteDatabase) = db.setForeignKeyConstraintsEnabled(true)
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE staff(id TEXT PRIMARY KEY COLLATE NOCASE, name TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE staff(id TEXT PRIMARY KEY COLLATE NOCASE, name TEXT NOT NULL, department TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '')")
         db.execSQL("CREATE TABLE samples(staff TEXT NOT NULL REFERENCES staff(id), vector BLOB NOT NULL)")
         db.execSQL("CREATE TABLE visits(seq INTEGER PRIMARY KEY, staff TEXT NOT NULL REFERENCES staff(id), arrival INTEGER NOT NULL, departure INTEGER, remote_id TEXT NOT NULL UNIQUE)")
         db.execSQL("CREATE UNIQUE INDEX open_staff ON visits(staff) WHERE departure IS NULL")
@@ -29,6 +29,10 @@ internal class Records(ctx: Context) : SQLiteOpenHelper(ctx, "bioclock.db", null
             }
             db.execSQL("CREATE UNIQUE INDEX visit_remote_id ON visits(remote_id)")
             createOutbox(db)
+        }
+        if (old < 3) {
+            db.execSQL("ALTER TABLE staff ADD COLUMN department TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE staff ADD COLUMN location TEXT NOT NULL DEFAULT ''")
         }
     }
     private val cutoff = 0.42 // Pilot cosine threshold; validate on the target kiosk.
@@ -51,8 +55,9 @@ internal class Records(ctx: Context) : SQLiteOpenHelper(ctx, "bioclock.db", null
         }
         return best.entries.sortedByDescending { it.value }
     }
-    fun enrol(id: String, name: String, vectors: List<FloatArray>) {
+    fun enrol(id: String, name: String, vectors: List<FloatArray>, department: String, location: String) {
         require(id.isNotBlank() && name.isNotBlank() && vectors.size == 3) { "Complete staff details and all three captures." }
+        require(id.trim().length in 1..100 && name.trim().length in 1..160 && department.trim().length in 1..100 && location.trim().length in 1..100) { "Enter staff ID, name, department and assigned location within the field limits." }
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -61,15 +66,38 @@ internal class Records(ctx: Context) : SQLiteOpenHelper(ctx, "bioclock.db", null
                 require(vectors.take(i).all { score(vector, it) >= cutoff }) { "Samples did not match. Capture the same person three times." }
                 require((ranked(vector).firstOrNull()?.value ?: -1.0) < cutoff) { "This face resembles an existing enrolment." }
             }
-            db.insertOrThrow("staff", null, ContentValues().apply { put("id", id); put("name", name) })
+            db.insertOrThrow("staff", null, ContentValues().apply { put("id", id); put("name", name.trim()); put("department", department.trim()); put("location", location.trim()) })
             for (v in vectors) {
                 val buffer = ByteBuffer.allocate(512)
                 v.forEach { buffer.putFloat(it) }
                 db.insertOrThrow("samples", null, ContentValues().apply { put("staff", id); put("vector", buffer.array()) })
             }
+            queueWorker(db, id, name.trim(), department.trim(), location.trim())
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
         PilotDiagnostics.event(context, "storage", "enrolment_committed samples=${vectors.size}")
+    }
+    private fun queueWorker(db: SQLiteDatabase, id: String, name: String, department: String, location: String) {
+        val eventId = UUID.randomUUID().toString()
+        val payload = JSONObject().put("id", eventId).put("type", "worker")
+            .put("workerId", id).put("workerName", name)
+            .put("department", department).put("location", location)
+        db.insertOrThrow("sync_outbox", null, ContentValues().apply { put("id", eventId); put("payload", payload.toString()) })
+    }
+    fun completeWorkerDetails(id: String, name: String, department: String, location: String) {
+        require(id.length in 1..100 && name.length in 1..160 && department.trim().length in 1..100 && location.trim().length in 1..100) { "Enter staff ID, name, department and assigned location." }
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            db.rawQuery("SELECT id,name,department,location FROM staff WHERE id=?",arrayOf(id)).use { c ->
+                require(c.moveToFirst()) { "Staff ID is not enrolled on this phone. Use Start enrolment for a new worker." }
+                require(c.getString(1)==name) { "Enter the existing worker's full name exactly as enrolled." }
+                require((c.getString(2).isEmpty() || c.getString(2)==department.trim()) && (c.getString(3).isEmpty() || c.getString(3)==location.trim())) { "This worker already has different details. Profile changes need administrator review." }
+                db.update("staff",ContentValues().apply {put("department",department.trim());put("location",location.trim())},"id=?",arrayOf(c.getString(0)))
+                queueWorker(db,c.getString(0),c.getString(1),department.trim(),location.trim())
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
     fun recognise(probe: FloatArray): Map<String, Any?> {
         val ranks = ranked(probe)

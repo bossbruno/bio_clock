@@ -7,3 +7,12 @@ export function validateEvent(x, now = Date.now()) {
  return {id:x.id.toLowerCase(),visitId:x.visitId.toLowerCase(),workerId:x.workerId.trim().toUpperCase(),workerName:x.workerName.trim(),arrival:x.arrival,departure:x.departure,revision:x.revision};
 }
 export async function digest(value){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,'0')).join('');}
+
+export function validateWorker(x) {
+ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+ if(!x || x.type!=='worker' || !uuid.test(x.id))throw Error('Invalid worker event identity.');
+ for(const [key,max] of [['workerId',100],['workerName',160],['department',100],['location',100]]) {
+  if(typeof x[key]!=='string'||!x[key].trim()||x[key].length>max)throw Error('Invalid worker '+key+'.');
+ }
+ return {id:x.id.toLowerCase(),type:'worker',workerId:x.workerId.trim().toUpperCase(),workerName:x.workerName.trim(),department:x.department.trim(),location:x.location.trim()};
+}
