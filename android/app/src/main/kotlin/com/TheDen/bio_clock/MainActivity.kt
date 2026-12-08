@@ -35,10 +35,7 @@ class MainActivity : FlutterActivity() {
                         "syncStatus" -> sync.status()
                         "configureSync" -> { sync.configure(call.argument<String>("bundle") ?: ""); sync.kick(); null }
                         "syncNow" -> { sync.kick(); null }
-                        "completeWorkerDetails" -> {
-                            db.completeWorkerDetails(call.argument<String>("id")!!.trim(),call.argument<String>("name")!!.trim(),call.argument<String>("department")!!.trim(),call.argument<String>("location")!!.trim())
-                            sync.kick(); null
-                        }
+                        "workers" -> db.workers()
                         "history" -> db.history()
                         "recognise" -> db.recognise(vector(call.argument<Any>("sample")))
                         "enrol" -> {

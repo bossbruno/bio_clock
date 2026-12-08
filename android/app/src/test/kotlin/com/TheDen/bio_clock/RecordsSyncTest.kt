@@ -53,6 +53,29 @@ class RecordsSyncTest {
         try {db.record("BC-001",null);fail("Expected stale confirmation rejection")} catch (_:IllegalArgumentException) {}
         assertEquals(1L,db.pendingCount());assertEquals(1,db.history().size);db.close()
     }
+    @Test fun downloadedProfileDoesNotRewriteQueuedAttendanceOrCreateEnrolments() {
+        val db=Records(context);enrol(db);db.record("BC-001",null)
+        val before=db.pendingSync().single()
+        val profile=JSONObject().put("id","BC-001").put("name","Admin Name").put("department","Finance").put("location","HQ").put("profile_revision",3)
+        db.applyWorkerProfiles(org.json.JSONArray().put(profile))
+        assertEquals(before,db.pendingSync().single())
+        assertEquals("Admin Name",db.workers().single()["name"])
+        assertEquals(true,db.workers().single()["clockedIn"])
+        profile.put("id","NOT-ENROLLED")
+        db.applyWorkerProfiles(org.json.JSONArray().put(profile))
+        assertEquals(1,db.workers().size);db.close()
+    }
+    @Test fun versionThreeUpgradePreservesProfileDetails() {
+        val file=context.getDatabasePath("bioclock.db");file.parentFile!!.mkdirs()
+        SQLiteDatabase.openOrCreateDatabase(file,null).use { old ->
+            old.execSQL("CREATE TABLE staff(id TEXT PRIMARY KEY COLLATE NOCASE,name TEXT NOT NULL,department TEXT NOT NULL DEFAULT '',location TEXT NOT NULL DEFAULT '')")
+            old.execSQL("INSERT INTO staff VALUES('BC-001','Test Worker','Finance','HQ')")
+            old.version=3
+        }
+        val db=Records(context)
+        db.readableDatabase.rawQuery("SELECT department,location,profile_revision FROM staff",null).use {assertTrue(it.moveToFirst());assertEquals("Finance",it.getString(0));assertEquals("HQ",it.getString(1));assertEquals(-1,it.getInt(2))}
+        db.close()
+    }
     @Test fun versionTwoUpgradeKeepsPendingUploadsAndAddsEmptyProfileFields() {
         val file=context.getDatabasePath("bioclock.db");file.parentFile!!.mkdirs()
         SQLiteDatabase.openOrCreateDatabase(file,null).use { old ->
@@ -85,12 +108,14 @@ class RecordsSyncTest {
         assertEquals(1700000000000L,db.history().single()["arrival"])
         assertEquals(0L,db.pendingCount())
         db.readableDatabase.rawQuery("SELECT vector FROM samples",null).use{assertTrue(it.moveToFirst());assertEquals(512,it.getBlob(0).size)}
-        db.completeWorkerDetails("BC-001","Test Worker","Finance","HQ")
-        val profile=db.pendingSync().single();assertEquals("worker",JSONObject(profile.second).getString("type"))
-        db.acknowledgeSync(profile.first)
+        val profile=JSONObject().put("id","BC-001").put("name","Updated Name").put("department","Finance").put("location","HQ").put("profile_revision",1)
+        db.applyWorkerProfiles(org.json.JSONArray().put(profile))
         db.readableDatabase.rawQuery("SELECT COUNT(*) FROM samples",null).use {it.moveToFirst();assertEquals(1,it.getInt(0))}
         assertEquals(1,db.history().size)
-        try {db.completeWorkerDetails("BC-001","Other Person","Finance","HQ");fail("Expected name rejection")} catch (_:IllegalArgumentException) {}
+        assertEquals("Updated Name",db.workers().single()["name"])
+        profile.put("name","Stale Name").put("profile_revision",0)
+        db.applyWorkerProfiles(org.json.JSONArray().put(profile))
+        assertEquals("Updated Name",db.workers().single()["name"])
         assertEquals(0L,db.pendingCount())
         db.record("BC-001",1L)
         assertEquals(2,JSONObject(db.pendingSync().single().second).getInt("revision"));db.close()

@@ -15,6 +15,13 @@
       "when": 1796766251053,
       "tag": "0001_milky_punisher",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796773194347,
+      "tag": "0002_tiresome_blue_blade",
+      "breakpoints": true
     }
   ]
 }
