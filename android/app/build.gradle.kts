@@ -47,7 +47,8 @@ flutter {
 }
 
 dependencies {
-    implementation("org.opencv:opencv:4.10.0")
+    // 4.12 ships 16 KB-aligned OpenCV and libc++ for arm64-v8a/x86_64.
+    implementation("org.opencv:opencv:4.12.0")
     implementation("androidx.camera:camera-camera2:1.4.2")
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.camera:camera-view:1.4.2")
