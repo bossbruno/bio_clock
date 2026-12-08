@@ -21,10 +21,17 @@ jobs:
         with:
           flutter-version: '3.32.8'
           cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify attendance API authorization and idempotency
+        run: node --test admin-web/tests/sync.test.mjs
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
       - run: flutter build apk --debug
+      - name: Verify SQLite migration and durable upload queue
+        run: cd android && ./gradlew testDebugUnitTest
       - name: Verify native 16 KB compatibility
         run: python3 tool/check_android_16kb.py build/app/outputs/flutter-apk/app-debug.apk
       - uses: actions/upload-artifact@v4

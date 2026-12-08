@@ -1,0 +1,20 @@
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+export const devices = sqliteTable('devices', {
+ id: text('id').primaryKey(), name: text('name').notNull(), location: text('location').notNull(),
+ tokenHash: text('token_hash').notNull(), revoked: integer('revoked').notNull().default(0),
+ createdAt: text('created_at').notNull(), lastSeen: text('last_seen'),
+});
+export const workers = sqliteTable('workers', {
+ id: text('id').primaryKey(), name: text('name').notNull(), createdAt: text('created_at').notNull(),
+});
+export const visits = sqliteTable('visits', {
+ id: text('id').primaryKey(), worker: text('worker').notNull(), device: text('device').notNull(),
+ arrival: integer('arrival').notNull(), departure: integer('departure'), revision: integer('revision').notNull(),
+ receivedAt: text('received_at').notNull(),
+});
+export const syncEvents = sqliteTable('sync_events', {
+ id: text('id').primaryKey(), device: text('device').notNull(), digest: text('digest').notNull(), receivedAt: text('received_at').notNull(),
+});
+export const audit = sqliteTable('audit', {
+ id: text('id').primaryKey(), actor: text('actor').notNull(), action: text('action').notNull(), at: text('at').notNull(),
+});

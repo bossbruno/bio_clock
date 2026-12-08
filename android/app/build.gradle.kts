@@ -33,6 +33,8 @@ android {
         versionName = flutter.versionName
     }
 
+    testOptions { unitTests.isIncludeAndroidResources = true }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
@@ -47,6 +49,9 @@ flutter {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
     // 4.12 ships 16 KB-aligned OpenCV and libc++ for arm64-v8a/x86_64.
     implementation("org.opencv:opencv:4.12.0")
     implementation("androidx.camera:camera-camera2:1.4.2")
