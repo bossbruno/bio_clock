@@ -53,6 +53,7 @@ void main() {
               return null;
             case 'history':
               return visits;
+            case 'completeWorkerDetails':
             case 'enrol':
               return null;
             default:
@@ -118,6 +119,31 @@ void main() {
       findsOneWidget,
     );
     expect(calls.where((c) => c.method == 'capture'), isEmpty);
+  });
+
+  testWidgets('existing worker details save without capturing a face', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const BioClock());
+    await tester.tap(find.text('Enrol'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), '001');
+    await tester.enterText(find.byType(TextField).at(1), 'Test Worker');
+    await tester.enterText(find.byType(TextField).at(2), 'Finance');
+    await tester.enterText(find.byType(TextField).at(3), 'HQ');
+    await tester.scrollUntilVisible(
+      find.text('Complete existing worker details'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Complete existing worker details'));
+    await tester.pumpAndSettle();
+    expect(calls.map((c) => c.method), ['completeWorkerDetails']);
+    expect((calls.single.arguments as Map)['department'], 'Finance');
+    expect(
+      find.textContaining('Worker details saved and queued'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('confirmed in and out display both times in history', (

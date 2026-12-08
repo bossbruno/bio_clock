@@ -85,6 +85,13 @@ class RecordsSyncTest {
         assertEquals(1700000000000L,db.history().single()["arrival"])
         assertEquals(0L,db.pendingCount())
         db.readableDatabase.rawQuery("SELECT vector FROM samples",null).use{assertTrue(it.moveToFirst());assertEquals(512,it.getBlob(0).size)}
+        db.completeWorkerDetails("BC-001","Test Worker","Finance","HQ")
+        val profile=db.pendingSync().single();assertEquals("worker",JSONObject(profile.second).getString("type"))
+        db.acknowledgeSync(profile.first)
+        db.readableDatabase.rawQuery("SELECT COUNT(*) FROM samples",null).use {it.moveToFirst();assertEquals(1,it.getInt(0))}
+        assertEquals(1,db.history().size)
+        try {db.completeWorkerDetails("BC-001","Other Person","Finance","HQ");fail("Expected name rejection")} catch (_:IllegalArgumentException) {}
+        assertEquals(0L,db.pendingCount())
         db.record("BC-001",1L)
         assertEquals(2,JSONObject(db.pendingSync().single().second).getInt("revision"));db.close()
     }

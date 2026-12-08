@@ -72,14 +72,32 @@ internal class Records(ctx: Context) : SQLiteOpenHelper(ctx, "bioclock.db", null
                 v.forEach { buffer.putFloat(it) }
                 db.insertOrThrow("samples", null, ContentValues().apply { put("staff", id); put("vector", buffer.array()) })
             }
-            val eventId = UUID.randomUUID().toString()
-            val payload = JSONObject().put("id", eventId).put("type", "worker")
-                .put("workerId", id).put("workerName", name.trim())
-                .put("department", department.trim()).put("location", location.trim())
-            db.insertOrThrow("sync_outbox", null, ContentValues().apply { put("id", eventId); put("payload", payload.toString()) })
+            queueWorker(db, id, name.trim(), department.trim(), location.trim())
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
         PilotDiagnostics.event(context, "storage", "enrolment_committed samples=${vectors.size}")
+    }
+    private fun queueWorker(db: SQLiteDatabase, id: String, name: String, department: String, location: String) {
+        val eventId = UUID.randomUUID().toString()
+        val payload = JSONObject().put("id", eventId).put("type", "worker")
+            .put("workerId", id).put("workerName", name)
+            .put("department", department).put("location", location)
+        db.insertOrThrow("sync_outbox", null, ContentValues().apply { put("id", eventId); put("payload", payload.toString()) })
+    }
+    fun completeWorkerDetails(id: String, name: String, department: String, location: String) {
+        require(id.length in 1..100 && name.length in 1..160 && department.trim().length in 1..100 && location.trim().length in 1..100) { "Enter staff ID, name, department and assigned location." }
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            db.rawQuery("SELECT id,name,department,location FROM staff WHERE id=?",arrayOf(id)).use { c ->
+                require(c.moveToFirst()) { "Staff ID is not enrolled on this phone. Use Start enrolment for a new worker." }
+                require(c.getString(1)==name) { "Enter the existing worker's full name exactly as enrolled." }
+                require((c.getString(2).isEmpty() || c.getString(2)==department.trim()) && (c.getString(3).isEmpty() || c.getString(3)==location.trim())) { "This worker already has different details. Profile changes need administrator review." }
+                db.update("staff",ContentValues().apply {put("department",department.trim());put("location",location.trim())},"id=?",arrayOf(c.getString(0)))
+                queueWorker(db,c.getString(0),c.getString(1),department.trim(),location.trim())
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
     fun recognise(probe: FloatArray): Map<String, Any?> {
         val ranks = ranked(probe)

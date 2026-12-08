@@ -113,6 +113,22 @@ class _AttendanceState extends State<Attendance> {
     return '$enrolled is enrolled.';
   }
 
+  Future<String> completeDetails() async {
+    if (id.text.trim().isEmpty ||
+        name.text.trim().isEmpty ||
+        department.text.trim().isEmpty ||
+        location.text.trim().isEmpty) {
+      return 'Enter staff ID, full name, department and assigned location.';
+    }
+    await api.invokeMethod<void>('completeWorkerDetails', {
+      'id': id.text.trim(),
+      'name': name.text.trim(),
+      'department': department.text.trim(),
+      'location': location.text.trim(),
+    });
+    return 'Worker details saved and queued for sync. Existing face enrolment is unchanged.';
+  }
+
   Future<String> clock() async {
     final sample = await capture(
       'Look towards the camera and capture your face.',
@@ -284,6 +300,16 @@ class _AttendanceState extends State<Attendance> {
                           FilledButton(
                             onPressed: busy ? null : () => run(enrol),
                             child: const Text('Start enrolment'),
+                          ),
+                          const SizedBox(height: 12),
+                          OutlinedButton(
+                            onPressed: busy ? null : () => run(completeDetails),
+                            child: const Text(
+                              'Complete existing worker details',
+                            ),
+                          ),
+                          const Text(
+                            'Already enrolled? Enter the same staff ID and full name, then complete the missing department and location without scanning again.',
                           ),
                         ],
                 ),
