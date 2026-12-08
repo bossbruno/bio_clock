@@ -3,3 +3,4 @@
 
 /* Keep task-critical controls and status labels readable at every breakpoint. */
 .filters label,.person strong,.badge,.cell-button,.breakdown div,.progress-row{font-size:14px}th{font-size:12px}.person small,.barlabels,.table-foot{font-size:12px}.subtitle{font-size:16px}.demo{font-size:13px}
+#pairFields{display:grid;gap:15px}#pairFields label{display:grid;gap:7px;font-size:14px}#pairFields input,#pairFields textarea{font:inherit;max-width:100%;width:100%;padding:10px;border:1px solid #dce6dd;border-radius:7px}#pairFields p{font-size:14px;line-height:1.6}.pairError{color:#a13c39;font-size:14px}

@@ -9,6 +9,13 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     private var pending: MethodChannel.Result? = null
     private val db by lazy { Records(applicationContext) }
+    private val sync by lazy { AttendanceSync(applicationContext, db) }
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val retrySync = object : Runnable {
+        override fun run() { sync.kick(); handler.postDelayed(this, 60000) }
+    }
+    override fun onResume() { super.onResume(); handler.post(retrySync) }
+    override fun onPause() { handler.removeCallbacks(retrySync); super.onPause() }
     private val worker = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -25,6 +32,9 @@ class MainActivity : FlutterActivity() {
             worker.execute {
                 try {
                     val value: Any? = when(call.method) {
+                        "syncStatus" -> sync.status()
+                        "configureSync" -> { sync.configure(call.argument<String>("bundle") ?: ""); sync.kick(); null }
+                        "syncNow" -> { sync.kick(); null }
                         "history" -> db.history()
                         "recognise" -> db.recognise(vector(call.argument<Any>("sample")))
                         "enrol" -> {
@@ -32,7 +42,7 @@ class MainActivity : FlutterActivity() {
                                 call.argument<List<Any>>("samples")!!.map(::vector))
                             null
                         }
-                        "record" -> { db.record(call.argument<String>("id")!!, call.argument<Number>("visit")?.toLong()); null }
+                        "record" -> { db.record(call.argument<String>("id")!!, call.argument<Number>("visit")?.toLong()); sync.kick(); null }
                         else -> { runOnUiThread { result.notImplemented() }; return@execute }
                     }
                     runOnUiThread { result.success(value) }
@@ -52,5 +62,5 @@ class MainActivity : FlutterActivity() {
             pending = null
         }
     }
-    override fun onDestroy() { worker.execute { db.close() }; worker.shutdown(); super.onDestroy() }
+    override fun onDestroy() { handler.removeCallbacks(retrySync); worker.execute { sync.close() }; worker.shutdown(); super.onDestroy() }
 }

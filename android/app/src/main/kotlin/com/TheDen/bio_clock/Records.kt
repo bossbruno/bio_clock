@@ -5,17 +5,32 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.nio.ByteBuffer
+import java.util.UUID
+import org.json.JSONObject
 
-internal class Records(ctx: Context) : SQLiteOpenHelper(ctx, "bioclock.db", null, 1) {
+internal class Records(ctx: Context) : SQLiteOpenHelper(ctx, "bioclock.db", null, 2) {
     private val context = ctx.applicationContext
     override fun onConfigure(db: SQLiteDatabase) = db.setForeignKeyConstraintsEnabled(true)
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE staff(id TEXT PRIMARY KEY COLLATE NOCASE, name TEXT NOT NULL)")
         db.execSQL("CREATE TABLE samples(staff TEXT NOT NULL REFERENCES staff(id), vector BLOB NOT NULL)")
-        db.execSQL("CREATE TABLE visits(seq INTEGER PRIMARY KEY, staff TEXT NOT NULL REFERENCES staff(id), arrival INTEGER NOT NULL, departure INTEGER)")
+        db.execSQL("CREATE TABLE visits(seq INTEGER PRIMARY KEY, staff TEXT NOT NULL REFERENCES staff(id), arrival INTEGER NOT NULL, departure INTEGER, remote_id TEXT NOT NULL UNIQUE)")
         db.execSQL("CREATE UNIQUE INDEX open_staff ON visits(staff) WHERE departure IS NULL")
+        createOutbox(db)
     }
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) = error("Unsupported database version")
+    private fun createOutbox(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE sync_outbox(id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+    }
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+        if (old < 2) {
+            db.execSQL("ALTER TABLE visits ADD COLUMN remote_id TEXT")
+            db.rawQuery("SELECT seq FROM visits", null).use { c ->
+                while (c.moveToNext()) db.update("visits", ContentValues().apply { put("remote_id", UUID.randomUUID().toString()) }, "seq=?", arrayOf(c.getLong(0).toString()))
+            }
+            db.execSQL("CREATE UNIQUE INDEX visit_remote_id ON visits(remote_id)")
+            createOutbox(db)
+        }
+    }
     private val cutoff = 0.42 // Pilot cosine threshold; validate on the target kiosk.
     private fun score(a: FloatArray, b: FloatArray) = a.indices.sumOf { a[it].toDouble() * b[it] }
     private fun ranked(probe: FloatArray): List<Map.Entry<String, Double>> {
@@ -76,15 +91,33 @@ internal class Records(ctx: Context) : SQLiteOpenHelper(ctx, "bioclock.db", null
         try {
             require(openVisit(id) == visit) { "Attendance changed. Scan again." }
             val now = System.currentTimeMillis()
-            if (visit == null) {
-                db.insertOrThrow("visits", null, ContentValues().apply { put("staff", id); put("arrival", now) })
+            val seq = if (visit == null) {
+                db.insertOrThrow("visits", null, ContentValues().apply { put("staff", id); put("arrival", now); put("remote_id", UUID.randomUUID().toString()) })
             } else {
                 require(db.update("visits", ContentValues().apply { put("departure", now) },
                     "seq=? AND arrival<=?", arrayOf(visit.toString(), now.toString())) == 1) { "Check the device time." }
+                visit
             }
+            queueVisit(db, seq, if (visit == null) 1 else 2)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
+    private fun queueVisit(db: SQLiteDatabase, seq: Long, revision: Int) {
+        db.rawQuery("SELECT v.remote_id,s.id,s.name,v.arrival,v.departure FROM visits v JOIN staff s ON s.id=v.staff WHERE v.seq=?", arrayOf(seq.toString())).use { c ->
+            check(c.moveToFirst())
+            val eventId = UUID.randomUUID().toString()
+            val payload = JSONObject().put("id", eventId).put("visitId", c.getString(0))
+                .put("workerId", c.getString(1)).put("workerName", c.getString(2))
+                .put("arrival", c.getLong(3)).put("departure", if (c.isNull(4)) JSONObject.NULL else c.getLong(4))
+                .put("revision", revision)
+            db.insertOrThrow("sync_outbox", null, ContentValues().apply { put("id", eventId); put("payload", payload.toString()) })
+        }
+    }
+    fun pendingSync(): List<Pair<String, String>> = readableDatabase.rawQuery("SELECT id,payload FROM sync_outbox ORDER BY rowid LIMIT 50", null).use { c ->
+        buildList { while(c.moveToNext()) add(c.getString(0) to c.getString(1)) }
+    }
+    fun acknowledgeSync(id: String) { writableDatabase.delete("sync_outbox", "id=?", arrayOf(id)) }
+    fun pendingCount(): Long = readableDatabase.rawQuery("SELECT COUNT(*) FROM sync_outbox", null).use { it.moveToFirst(); it.getLong(0) }
     fun history(): List<Map<String, Any?>> = readableDatabase.rawQuery(
         "SELECT s.name,s.id,v.arrival,v.departure FROM visits v JOIN staff s ON s.id=v.staff ORDER BY v.seq DESC", null
     ).use { c -> buildList {
