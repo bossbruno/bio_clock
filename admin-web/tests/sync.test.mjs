@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { handleRequest } from '../server/api.mjs';
 import { digest } from '../server/validation.mjs';
 const origin='https://test.example';
 async function setup(){
- const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('../drizzle/0000_third_guardsmen.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');for(const file of readdirSync(new URL('../drizzle/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())db.exec(readFileSync(new URL('../drizzle/'+file,import.meta.url),'utf8'));
  const wrap=(sql,args=[])=>({bind(...a){return wrap(sql,a)},async first(){return db.prepare(sql).get(...args)||null},async all(){return {results:db.prepare(sql).all(...args)}},run(){return db.prepare(sql).run(...args)}});
  const DB={prepare:wrap,async batch(statements){db.exec('BEGIN');try{const r=statements.map(s=>s.run());db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}};
  const token='test-device-secret-'.repeat(4);db.prepare('INSERT INTO devices(id,name,location,token_hash,created_at) VALUES(?,?,?,?,?)').run('device-1','Reception tablet','Main office',await digest(token),new Date().toISOString());
@@ -23,3 +23,25 @@ test('device service requests cannot read admin data or register devices',async(
 test('admin writes require matching origin and owner identity',async()=>{const {db,config}=await setup();const headers={'oai-authenticated-user-id':'owner','oai-authenticated-user-email':'owner@example.test','Content-Type':'application/json',Origin:'https://wrong.example'};assert.equal((await handleRequest(new Request(origin+'/api/admin/devices',{method:'POST',headers,body:'{"name":"Phone","location":"HQ"}'}),config)).status,403);headers.Origin=origin;const r=await handleRequest(new Request(origin+'/api/admin/devices',{method:'POST',headers,body:'{"name":"Phone","location":"HQ"}'}),config);assert.equal(r.status,200);const data=await r.json();assert.ok(data.bundle);assert.equal(db.prepare('SELECT COUNT(*) n FROM audit').get().n,1);db.close();});
 
 test('concurrent conflicting clock-outs cannot both be acknowledged',async()=>{const {db,send,event}=await setup();await send(event);const a={...event,id:crypto.randomUUID(),revision:2,departure:Date.now()-1000},b={...event,id:crypto.randomUUID(),revision:2,departure:Date.now()};const results=await Promise.all([send(a),send(b)]);assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);db.close();});
+
+test('enrolment sync creates a worker before any attendance, preserving assigned location separately',async()=>{
+ const {db,config,send,event}=await setup();
+ const profile={id:crypto.randomUUID(),type:'worker',workerId:event.workerId,workerName:event.workerName,department:'Operations',location:'Branch office'};
+ assert.equal((await send(profile)).status,200);assert.equal((await send(profile)).status,200);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM visits').get().n,0);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM workers').get().n,1);
+ await send(event);
+ const r=await handleRequest(new Request(origin+'/api/admin/state',{headers:{'oai-authenticated-user-id':'owner','oai-authenticated-user-email':'owner@example.test'}}),config);
+ const state=await r.json();assert.equal(state.workers[0].department,'Operations');assert.equal(state.workers[0].location,'Branch office');assert.equal(state.visits[0].location,'Main office');db.close();
+});
+test('legacy attendance accepts later profile details, and conflicting or incomplete profiles are rejected',async()=>{
+ const {db,send,event}=await setup();await send(event);
+ const profile={id:crypto.randomUUID(),type:'worker',workerId:event.workerId,workerName:event.workerName,department:'Finance',location:'HQ'};
+ assert.equal((await send({...profile,department:''})).status,400);
+ assert.equal((await send(profile)).status,200);
+ assert.equal((await send({...profile,id:crypto.randomUUID(),department:'Sales'})).status,409);
+ assert.equal((await send({...profile,id:crypto.randomUUID(),location:'Elsewhere'})).status,409);
+ assert.equal(db.prepare('SELECT department FROM workers').get().department,'Finance');
+ assert.equal((await send({...event,id:crypto.randomUUID(),revision:2,departure:Date.now()})).status,200);
+ assert.equal(db.prepare('SELECT department FROM workers').get().department,'Finance');db.close();
+});

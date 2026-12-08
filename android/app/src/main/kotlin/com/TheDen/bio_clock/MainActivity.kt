@@ -39,7 +39,9 @@ class MainActivity : FlutterActivity() {
                         "recognise" -> db.recognise(vector(call.argument<Any>("sample")))
                         "enrol" -> {
                             db.enrol(call.argument<String>("id")!!.trim(), call.argument<String>("name")!!.trim(),
-                                call.argument<List<Any>>("samples")!!.map(::vector))
+                                call.argument<List<Any>>("samples")!!.map(::vector),
+                                call.argument<String>("department") ?: "", call.argument<String>("location") ?: "")
+                            sync.kick()
                             null
                         }
                         "record" -> { db.record(call.argument<String>("id")!!, call.argument<Number>("visit")?.toLong()); sync.kick(); null }

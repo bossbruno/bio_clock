@@ -18,7 +18,7 @@ class RecordsSyncTest {
     private lateinit var context: Context
     @Before fun before() { context=ApplicationProvider.getApplicationContext();context.deleteDatabase("bioclock.db") }
     @After fun after() { context.deleteDatabase("bioclock.db") }
-    private fun enrol(db:Records) { val v=FloatArray(128);v[0]=1f;db.enrol("BC-001","Test Worker",listOf(v,v,v)) }
+    private fun enrol(db:Records) { val v=FloatArray(128);v[0]=1f;db.enrol("BC-001","Test Worker",listOf(v,v,v),"Operations","Branch office"); db.acknowledgeSync(db.pendingSync().single().first) }
     @Test fun confirmedAttendanceQueuesDurablyAndAcknowledgesOneEvent() {
         var db=Records(context);enrol(db)
         assertEquals(0L,db.pendingCount())
@@ -36,10 +36,38 @@ class RecordsSyncTest {
         assertEquals(1L,db.pendingCount());assertEquals(1,db.history().size)
         db.close()
     }
+    @Test fun enrolmentProfileSurvivesReopenAndQueuesWithoutAttendance() {
+        var db=Records(context); val v=FloatArray(128);v[0]=1f
+        db.enrol("BC-001","Test Worker",listOf(v,v,v),"Operations","Branch office")
+        db.close();db=Records(context)
+        val profile=JSONObject(db.pendingSync().single().second)
+        assertEquals("worker",profile.getString("type"))
+        assertEquals("Operations",profile.getString("department"))
+        assertEquals("Branch office",profile.getString("location"))
+        assertTrue(db.history().isEmpty())
+        db.readableDatabase.rawQuery("SELECT department,location FROM staff",null).use { assertTrue(it.moveToFirst());assertEquals("Operations",it.getString(0));assertEquals("Branch office",it.getString(1)) }
+        db.close()
+    }
     @Test fun staleConfirmationDoesNotAddAnOutboxEvent() {
         val db=Records(context);enrol(db);db.record("BC-001",null)
         try {db.record("BC-001",null);fail("Expected stale confirmation rejection")} catch (_:IllegalArgumentException) {}
         assertEquals(1L,db.pendingCount());assertEquals(1,db.history().size);db.close()
+    }
+    @Test fun versionTwoUpgradeKeepsPendingUploadsAndAddsEmptyProfileFields() {
+        val file=context.getDatabasePath("bioclock.db");file.parentFile!!.mkdirs()
+        SQLiteDatabase.openOrCreateDatabase(file,null).use { old ->
+            old.execSQL("CREATE TABLE staff(id TEXT PRIMARY KEY COLLATE NOCASE,name TEXT NOT NULL)")
+            old.execSQL("CREATE TABLE sync_outbox(id TEXT PRIMARY KEY,payload TEXT NOT NULL)")
+            old.execSQL("INSERT INTO staff VALUES('BC-001','Test Worker')")
+            old.execSQL("INSERT INTO sync_outbox VALUES('pending-id','original-payload')")
+            old.version=2
+        }
+        val db=Records(context)
+        assertEquals("pending-id" to "original-payload",db.pendingSync().single())
+        db.readableDatabase.rawQuery("SELECT name,department,location FROM staff",null).use {
+            assertTrue(it.moveToFirst());assertEquals("Test Worker",it.getString(0));assertEquals("",it.getString(1));assertEquals("",it.getString(2))
+        }
+        db.close()
     }
     @Test fun versionOneUpgradePreservesStaffTemplatesAndHistory() {
         val file=context.getDatabasePath("bioclock.db");file.parentFile!!.mkdirs()

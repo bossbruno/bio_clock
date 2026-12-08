@@ -29,3 +29,9 @@ The private deployed Site uses a server-side D1 database. The full hosting start
 - Live admin data is read-only except device registration/revocation. The demo-only edit controls are hidden in live mode. The first 10,000 most recent visits are returned; pagination and historical backfill follow this milestone.
 - Site stays owner-private. Admin APIs also require the configured owner email and trusted Sites identity headers. Kiosks receive a platform transport credential plus a separate random device credential; only its hash is stored on the server. Both are encrypted with Android Keystore on-device. Revocation denies uploads server-side; it does not erase already-received history.
 - Runtime secrets `ADMIN_EMAIL` and `KIOSK_GATEWAY_TOKEN` are configured through Sites, never committed. The latter must be updated if Sites service access rotates; existing kiosk pairing codes would then need a controlled credential refresh workflow.
+
+## Worker enrolment details
+
+New enrolments require staff ID, full name, department and assigned location. SQLite schema version 3 preserves existing staff, face samples, pending uploads and visits. Enrolment queues a worker-profile event in the same transaction; the website can show that worker before their first clock-in. Profiles retry with the same durable queue and never contain face templates.
+
+Assigned location belongs to the worker; attendance location comes from the kiosk registration. Both are included in attendance CSV exports. Existing profiles without details display "Not supplied". This update does not overwrite existing profiles or require re-enrolment. Editing older profiles is a separate follow-up. Use identical profile details when enrolling the same worker ID on another kiosk; conflicting names, departments or assigned locations are rejected for review. Older app versions can still upload attendance without clearing new profile fields.

@@ -73,7 +73,7 @@ internal class AttendanceSync(private val context: Context, private val db: Reco
                         if (connection.responseCode !in 200..299) {
                             val message=when(connection.responseCode) {
                                 401,403->"Connection rejected. Ask the administrator to check device access."
-                                409->"Attendance conflict. Ask the administrator to check the worker ID."
+                                409->"Attendance conflict. Ask the administrator to check the worker ID and profile details."
                                 400->"Attendance rejected. Check the phone date/time and contact the administrator."
                                 else->"Upload unavailable. Saved attendance will retry while the app is open."
                             }
@@ -84,7 +84,7 @@ internal class AttendanceSync(private val context: Context, private val db: Reco
                         db.acknowledgeSync(id)
                     } finally { connection.disconnect() }
                 }
-                prefs.edit().putString("message", if(db.pendingCount()==0L) "All queued attendance uploaded." else "More attendance is queued; syncing will continue.").apply()
+                prefs.edit().putString("message", if(db.pendingCount()==0L) "All queued updates uploaded." else "More updates are queued; syncing will continue.").apply()
             } catch (e: Exception) {
                 val safe = if(e is IllegalStateException) e.message else "Could not connect. Attendance is saved and will retry while the app is open."
                 prefs.edit().putString("message",safe).apply()

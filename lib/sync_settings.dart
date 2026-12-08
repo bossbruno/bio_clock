@@ -86,7 +86,7 @@ class _SyncSettingsState extends State<SyncSettings> {
           Text('${status['device']} · ${status['location']}'),
           const SizedBox(height: 12),
         ],
-        Text('${status['pending'] ?? 0} attendance updates waiting to upload'),
+        Text('${status['pending'] ?? 0} updates waiting to upload'),
         const SizedBox(height: 12),
         Text(status['message'] as String? ?? 'Loading connection status…'),
         if (status['running'] == true || busy) const LinearProgressIndicator(),
@@ -132,7 +132,7 @@ class _SyncSettingsState extends State<SyncSettings> {
         ),
         const SizedBox(height: 12),
         const Text(
-          'Only attendance confirmed after installing this update is queued. Previous completed history remains on this phone. Use the same worker ID and name on every device.',
+          'New enrolments and confirmed attendance are queued for upload. Previous completed history remains on this phone. Use the same worker ID, name, department and assigned location on every device.',
         ),
       ],
     ),

@@ -28,6 +28,8 @@ class _AttendanceState extends State<Attendance> {
   static const api = MethodChannel('bioclock/attendance');
   final id = TextEditingController();
   final name = TextEditingController();
+  final department = TextEditingController();
+  final location = TextEditingController();
   int tab = 0;
   bool busy = false;
   String message = '';
@@ -42,6 +44,8 @@ class _AttendanceState extends State<Attendance> {
   void dispose() {
     id.dispose();
     name.dispose();
+    department.dispose();
+    location.dispose();
     super.dispose();
   }
 
@@ -76,6 +80,9 @@ class _AttendanceState extends State<Attendance> {
     if (name.text.trim().isEmpty || id.text.trim().isEmpty) {
       return 'Enter a staff ID and full name.';
     }
+    if (department.text.trim().isEmpty || location.text.trim().isEmpty) {
+      return 'Enter a department and assigned location.';
+    }
     final samples = <Float32List>[];
     for (final prompt in [
       'Look straight ahead.',
@@ -91,12 +98,16 @@ class _AttendanceState extends State<Attendance> {
     await api.invokeMethod<void>('enrol', {
       'id': id.text.trim(),
       'name': name.text.trim(),
+      'department': department.text.trim(),
+      'location': location.text.trim(),
       'samples': samples,
     });
     final enrolled = name.text.trim();
     if (mounted) {
       id.clear();
       name.clear();
+      department.clear();
+      location.clear();
       setState(() => tab = 0);
     }
     return '$enrolled is enrolled.';
@@ -231,6 +242,7 @@ class _AttendanceState extends State<Attendance> {
                       : [
                           TextField(
                             controller: id,
+                            maxLength: 100,
                             enabled: !busy,
                             decoration: const InputDecoration(
                               labelText: 'Staff ID',
@@ -238,9 +250,30 @@ class _AttendanceState extends State<Attendance> {
                           ),
                           TextField(
                             controller: name,
+                            maxLength: 160,
                             enabled: !busy,
                             decoration: const InputDecoration(
                               labelText: 'Full name',
+                            ),
+                          ),
+                          TextField(
+                            controller: department,
+                            enabled: !busy,
+                            maxLength: 100,
+                            decoration: const InputDecoration(
+                              labelText: 'Department',
+                              hintText: 'e.g. Operations',
+                            ),
+                          ),
+                          TextField(
+                            controller: location,
+                            enabled: !busy,
+                            maxLength: 100,
+                            decoration: const InputDecoration(
+                              labelText: 'Assigned location',
+                              hintText: 'e.g. Main office',
+                              helperText:
+                                  'The workplace this worker is assigned to.',
                             ),
                           ),
                           const SizedBox(height: 16),
