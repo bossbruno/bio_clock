@@ -21,3 +21,11 @@ The pilot does not check liveness. Before operational use, measure missed and in
 ## Phone verification
 
 Follow [the physical-device checklist](docs/phone-pilot-checklist.md) for restart persistence, clock-in/out, cancellation, unknown-person rejection, and repeat indoor scans. Debug builds expose stage diagnostics in Android Studio Logcat with `tag:BioClockPilot`. Physical recognition accuracy is still unverified.
+
+## Tablet kiosk layout
+
+The shared tablet is the primary attendance device. Wider windows use side navigation, a larger scan button and readable instructions; landscape tablets show scan and guidance panels side by side when space permits. Short landscape screens compact the illustration to keep Scan visible. Enrolment fields and worker cards use two columns on wide displays, while phones retain bottom navigation. Rotation preserves entered enrolment details.
+
+The CameraX screen also adapts: landscape tablets place capture controls beside the preview; portrait and small windows keep controls beneath it. Capture and cancel use large touch targets. Front-camera selection and recognition thresholds are unchanged. The camera panel is a positioning guide, not a liveness check. Fingerprint controls are not displayed until hardware support is integrated.
+
+After rebuilding, test portrait and landscape on the target tablet: scan button visibility, preview orientation, capture/cancel, confirmation, worker search, keyboard access and rotating a partially filled enrolment form. Do not uninstall or clear storage to update.

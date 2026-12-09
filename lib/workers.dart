@@ -121,69 +121,88 @@ class _WorkerDirectoryState extends State<WorkerDirectory> {
                       ],
                     ),
                   ),
-                ...filtered.map(
-                  (w) => Container(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      border: Border.all(color: const Color(0xffe3eae7)),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            const CircleAvatar(
-                              backgroundColor: Color(0xffe7efdf),
-                              foregroundColor: Color(0xff166b5b),
-                              child: Icon(Icons.person_outline),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
+                LayoutBuilder(
+                  builder: (context, constraints) => Wrap(
+                    spacing: 16,
+                    children: filtered
+                        .map(
+                          (w) => SizedBox(
+                            width: constraints.maxWidth >= 800
+                                ? (constraints.maxWidth - 16) / 2
+                                : constraints.maxWidth,
+                            child: Container(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              padding: const EdgeInsets.all(18),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                border: Border.all(
+                                  color: const Color(0xffe3eae7),
+                                ),
+                                borderRadius: BorderRadius.circular(16),
+                              ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    w['name'] as String,
-                                    style: const TextStyle(
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                                  Row(
+                                    children: [
+                                      const CircleAvatar(
+                                        backgroundColor: Color(0xffe7efdf),
+                                        foregroundColor: Color(0xff166b5b),
+                                        child: Icon(Icons.person_outline),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              w['name'] as String,
+                                              style: const TextStyle(
+                                                fontSize: 18,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            Text(
+                                              w['id'] as String,
+                                              style: const TextStyle(
+                                                color: Color(0xff527164),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const Icon(
+                                        Icons.lock_outline,
+                                        size: 18,
+                                        color: Color(0xff527164),
+                                      ),
+                                    ],
                                   ),
+                                  const SizedBox(height: 14),
                                   Text(
-                                    w['id'] as String,
+                                    'Department · ${detail(w['department'])}',
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    'Assigned location · ${detail(w['location'])}',
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    w['clockedIn'] == true
+                                        ? 'Currently clocked in'
+                                        : 'Ready to clock in',
                                     style: const TextStyle(
-                                      color: Color(0xff527164),
+                                      color: Color(0xff166b5b),
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                            const Icon(
-                              Icons.lock_outline,
-                              size: 18,
-                              color: Color(0xff527164),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        Text('Department · ${detail(w['department'])}'),
-                        const SizedBox(height: 6),
-                        Text('Assigned location · ${detail(w['location'])}'),
-                        const SizedBox(height: 12),
-                        Text(
-                          w['clockedIn'] == true
-                              ? 'Currently clocked in'
-                              : 'Ready to clock in',
-                          style: const TextStyle(
-                            color: Color(0xff166b5b),
-                            fontWeight: FontWeight.w600,
                           ),
-                        ),
-                      ],
-                    ),
+                        )
+                        .toList(),
                   ),
                 ),
               ],

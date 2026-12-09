@@ -29,25 +29,63 @@ class FaceCapture : ComponentActivity() {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
         scanOverlay = FaceScanOverlay(this)
+        val tablet = resources.configuration.smallestScreenWidthDp >= 600
+        val landscapeTablet = tablet && resources.configuration.screenWidthDp >= 900 && resources.configuration.screenWidthDp > resources.configuration.screenHeightDp
+        fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+        val ink = android.graphics.Color.rgb(20,62,54)
+        val teal = android.graphics.Color.rgb(22,107,91)
         status = TextView(this).apply {
             text = intent.getStringExtra("prompt")
+            textSize = if (tablet) 24f else 18f
+            setTextColor(ink)
             accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
-            setPadding(24, 24, 24, 24)
+            setPadding(0, dp(16), 0, dp(16))
         }
         button = Button(this).apply {
             text = "Capture face"
+            textSize = if (tablet) 22f else 18f
+            minHeight = dp(if (tablet) 76 else 56)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(teal)
+            setTextColor(android.graphics.Color.WHITE)
             isEnabled = false
             setOnClickListener { capture() }
         }
-        setContentView(LinearLayout(this).apply {
+        val controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            fitsSystemWindows = true
+            setPadding(dp(24),dp(16),dp(24),dp(16))
+            addView(TextView(this@FaceCapture).apply {
+                text = "Face attendance"
+                textSize = if (tablet) 30f else 22f
+                setTextColor(ink)
+                setTypeface(null,android.graphics.Typeface.BOLD)
+            })
             addView(status)
-            addView(FrameLayout(this@FaceCapture).apply {
-                addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-                addView(scanOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            addView(button)
+            addView(button,LinearLayout.LayoutParams(MATCH_PARENT,android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(Button(this@FaceCapture).apply {
+                text = "Cancel scan"
+                textSize = 18f
+                minHeight = dp(56)
+                setOnClickListener { setResult(RESULT_CANCELED);finish() }
+            },LinearLayout.LayoutParams(MATCH_PARENT,android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        val cameraPane = FrameLayout(this).apply {
+            setBackgroundColor(android.graphics.Color.rgb(16,63,58))
+            addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(scanOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        setContentView(LinearLayout(this).apply {
+            orientation = if (landscapeTablet) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            fitsSystemWindows = true
+            setBackgroundColor(android.graphics.Color.rgb(244,247,246))
+            if (landscapeTablet) {
+                addView(cameraPane,LinearLayout.LayoutParams(0,MATCH_PARENT,1f))
+                addView(ScrollView(this@FaceCapture).apply {addView(controls)},LinearLayout.LayoutParams(dp(340),MATCH_PARENT))
+            } else {
+                addView(cameraPane,LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
+                // Keep controls scrollable on short windows and with larger accessibility text.
+                val controlHeight = dp(if (tablet) 320 else 280).coerceAtMost(dp(resources.configuration.screenHeightDp / 2))
+                addView(ScrollView(this@FaceCapture).apply {addView(controls)},LinearLayout.LayoutParams(MATCH_PARENT,controlHeight))
+            }
         })
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else requestPermissions(arrayOf(Manifest.permission.CAMERA), 8)
