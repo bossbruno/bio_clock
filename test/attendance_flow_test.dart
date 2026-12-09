@@ -77,6 +77,8 @@ void main() {
   });
 
   Future<void> scan(WidgetTester tester) async {
+    await tester.ensureVisible(find.text('Scan my face'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Scan my face'));
     // The progress indicator keeps animating while confirmation is open.
     await tester.pump();
@@ -91,11 +93,17 @@ void main() {
     await tester.enterText(find.byType(TextField).at(1), ' Pilot Tester ');
     await tester.enterText(find.byType(TextField).at(2), ' Operations ');
     await tester.enterText(find.byType(TextField).at(3), ' Branch office ');
-    await tester.scrollUntilVisible(
-      find.text('Start enrolment'),
-      150,
-      scrollable: find.byType(Scrollable).first,
-    );
+    tester.testTextInput.hide();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    for (
+      var i = 0;
+      i < 10 && find.text('Start enrolment').hitTestable().evaluate().isEmpty;
+      i++
+    ) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, -200));
+      await tester.pumpAndSettle();
+    }
     await tester.tap(find.text('Start enrolment'));
     await tester.pumpAndSettle();
     expect(calls.where((c) => c.method == 'capture'), hasLength(3));
@@ -116,11 +124,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).at(0), 'BC-001');
     await tester.enterText(find.byType(TextField).at(1), 'Test Worker');
-    await tester.scrollUntilVisible(
-      find.text('Start enrolment'),
-      150,
-      scrollable: find.byType(Scrollable).first,
-    );
+    tester.testTextInput.hide();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    for (
+      var i = 0;
+      i < 10 && find.text('Start enrolment').hitTestable().evaluate().isEmpty;
+      i++
+    ) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, -200));
+      await tester.pumpAndSettle();
+    }
     await tester.tap(find.text('Start enrolment'));
     await tester.pumpAndSettle();
     expect(
@@ -156,11 +170,17 @@ void main() {
     await tester.enterText(find.byType(TextField).at(1), 'Existing Worker');
     await tester.enterText(find.byType(TextField).at(2), 'Finance');
     await tester.enterText(find.byType(TextField).at(3), 'HQ');
-    await tester.scrollUntilVisible(
-      find.text('Start enrolment'),
-      150,
-      scrollable: find.byType(Scrollable).first,
-    );
+    tester.testTextInput.hide();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    for (
+      var i = 0;
+      i < 10 && find.text('Start enrolment').hitTestable().evaluate().isEmpty;
+      i++
+    ) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, -200));
+      await tester.pumpAndSettle();
+    }
     await tester.tap(find.text('Start enrolment'));
     await tester.pumpAndSettle();
     expect(

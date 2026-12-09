@@ -10,12 +10,18 @@ void main() {
     expect(find.text('Scan my face'), findsOneWidget);
     await tester.tap(find.text('Enrol'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('Start enrolment'),
-      150,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.tap(find.widgetWithText(FilledButton, 'Start enrolment'));
+    tester.testTextInput.hide();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    for (
+      var i = 0;
+      i < 10 && find.text('Start enrolment').hitTestable().evaluate().isEmpty;
+      i++
+    ) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, -200));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text('Start enrolment').hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('Enter a staff ID and full name.'), findsOneWidget);
   });
