@@ -8,11 +8,11 @@ import java.nio.ByteBuffer
 import java.util.UUID
 import org.json.JSONObject
 
-internal class Records(ctx: Context) : SQLiteOpenHelper(ctx, "bioclock.db", null, 3) {
+internal class Records(ctx: Context) : SQLiteOpenHelper(ctx, "bioclock.db", null, 4) {
     private val context = ctx.applicationContext
     override fun onConfigure(db: SQLiteDatabase) = db.setForeignKeyConstraintsEnabled(true)
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE staff(id TEXT PRIMARY KEY COLLATE NOCASE, name TEXT NOT NULL, department TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '')")
+        db.execSQL("CREATE TABLE staff(id TEXT PRIMARY KEY COLLATE NOCASE, name TEXT NOT NULL, department TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', profile_revision INTEGER NOT NULL DEFAULT -1)")
         db.execSQL("CREATE TABLE samples(staff TEXT NOT NULL REFERENCES staff(id), vector BLOB NOT NULL)")
         db.execSQL("CREATE TABLE visits(seq INTEGER PRIMARY KEY, staff TEXT NOT NULL REFERENCES staff(id), arrival INTEGER NOT NULL, departure INTEGER, remote_id TEXT NOT NULL UNIQUE)")
         db.execSQL("CREATE UNIQUE INDEX open_staff ON visits(staff) WHERE departure IS NULL")
@@ -34,6 +34,7 @@ internal class Records(ctx: Context) : SQLiteOpenHelper(ctx, "bioclock.db", null
             db.execSQL("ALTER TABLE staff ADD COLUMN department TEXT NOT NULL DEFAULT ''")
             db.execSQL("ALTER TABLE staff ADD COLUMN location TEXT NOT NULL DEFAULT ''")
         }
+        if (old < 4) db.execSQL("ALTER TABLE staff ADD COLUMN profile_revision INTEGER NOT NULL DEFAULT -1")
     }
     private val cutoff = 0.42 // Pilot cosine threshold; validate on the target kiosk.
     private fun score(a: FloatArray, b: FloatArray) = a.indices.sumOf { a[it].toDouble() * b[it] }
@@ -84,20 +85,22 @@ internal class Records(ctx: Context) : SQLiteOpenHelper(ctx, "bioclock.db", null
             .put("department", department).put("location", location)
         db.insertOrThrow("sync_outbox", null, ContentValues().apply { put("id", eventId); put("payload", payload.toString()) })
     }
-    fun completeWorkerDetails(id: String, name: String, department: String, location: String) {
-        require(id.length in 1..100 && name.length in 1..160 && department.trim().length in 1..100 && location.trim().length in 1..100) { "Enter staff ID, name, department and assigned location." }
+    fun workers(): List<Map<String, Any?>> = readableDatabase.rawQuery(
+        "SELECT s.id,s.name,s.department,s.location,EXISTS(SELECT 1 FROM visits v WHERE v.staff=s.id AND v.departure IS NULL) FROM staff s ORDER BY s.name COLLATE NOCASE",null
+    ).use { c -> buildList { while(c.moveToNext()) add(mapOf("id" to c.getString(0),"name" to c.getString(1),"department" to c.getString(2),"location" to c.getString(3),"clockedIn" to (c.getInt(4)==1))) } }
+    fun workerIds(): List<String> = readableDatabase.rawQuery("SELECT id FROM staff",null).use { c -> buildList {while(c.moveToNext())add(c.getString(0))} }
+    fun applyWorkerProfiles(profiles: org.json.JSONArray) {
         val db=writableDatabase
         db.beginTransaction()
         try {
-            db.rawQuery("SELECT id,name,department,location FROM staff WHERE id=?",arrayOf(id)).use { c ->
-                require(c.moveToFirst()) { "Staff ID is not enrolled on this phone. Use Start enrolment for a new worker." }
-                require(c.getString(1)==name) { "Enter the existing worker's full name exactly as enrolled." }
-                require((c.getString(2).isEmpty() || c.getString(2)==department.trim()) && (c.getString(3).isEmpty() || c.getString(3)==location.trim())) { "This worker already has different details. Profile changes need administrator review." }
-                db.update("staff",ContentValues().apply {put("department",department.trim());put("location",location.trim())},"id=?",arrayOf(c.getString(0)))
-                queueWorker(db,c.getString(0),c.getString(1),department.trim(),location.trim())
+            for(i in 0 until profiles.length()) {
+                val p=profiles.getJSONObject(i)
+                val id=p.getString("id"); val name=p.getString("name"); val department=p.getString("department"); val location=p.getString("location"); val revision=p.getLong("profile_revision")
+                require(id.length in 1..100 && name.length in 1..160 && department.length<=100 && location.length<=100 && revision>=0) { "Invalid downloaded worker profile." }
+                db.update("staff",ContentValues().apply {put("name",name);put("department",department);put("location",location);put("profile_revision",revision)},"id=? AND profile_revision<?",arrayOf(id,revision.toString()))
             }
             db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+        } finally {db.endTransaction()}
     }
     fun recognise(probe: FloatArray): Map<String, Any?> {
         val ranks = ranked(probe)

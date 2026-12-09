@@ -4,20 +4,26 @@ async function body(req){if(!req.headers.get('content-type')?.includes('applicat
 async function handle(req, config){
  const {DB,ADMIN_EMAIL,KIOSK_GATEWAY_TOKEN}=config;const url=new URL(req.url),path=url.pathname;
  if(!DB)return json({error:'Database unavailable.'},503);
- if(path==='/api/kiosk/events'&&req.method==='POST'){
+ if(['/api/kiosk/events','/api/kiosk/profiles'].includes(path)&&req.method==='POST'){
   const token=req.headers.get('authorization')?.replace(/^Bearer /,'')||'';
   if(token.length<40||token.length>200)return json({error:'Device authorization required.'},401);
   const device=await DB.prepare('SELECT * FROM devices WHERE token_hash=? AND revoked=0').bind(await digest(token)).first();
   if(!device)return json({error:'Device is not registered or has been revoked.'},401);
   const data=await body(req);
+  if(path==='/api/kiosk/profiles') {
+   if(!Array.isArray(data.ids)||data.ids.length>100||data.ids.some(id=>typeof id!=='string'||!id.trim()||id.length>100))return json({error:'Invalid worker IDs.'},400);
+   const ids=[...new Set(data.ids.map(id=>id.trim().toUpperCase()))];
+   const rows=ids.length?await DB.prepare(`SELECT id,name,department,location,profile_revision FROM workers WHERE id IN (${ids.map(()=>'?').join(',')})`).bind(...ids).all():{results:[]};
+   return json({workers:rows.results});
+  }
   const event=data.type==='worker'?validateWorker(data):validateEvent(data);const hash=await digest(JSON.stringify(event));
   const previous=await DB.prepare('SELECT device,digest FROM sync_events WHERE id=?').bind(event.id).first();
   if(previous)return previous.device===device.id&&previous.digest===hash?json({accepted:event.id}):json({error:'Event identity conflict.'},409);
   if(event.type==='worker') {
    const now=new Date().toISOString();
    await DB.batch([
-    DB.prepare("INSERT INTO workers(id,name,department,location,created_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET department=excluded.department,location=excluded.location WHERE workers.name=excluded.name AND (workers.department='' OR workers.department=excluded.department) AND (workers.location='' OR workers.location=excluded.location)").bind(event.workerId,event.workerName,event.department,event.location,now),
-    DB.prepare('INSERT INTO sync_events(id,device,digest,received_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM workers WHERE id=? AND name=? AND department=? AND location=?) ON CONFLICT(id) DO NOTHING').bind(event.id,device.id,hash,now,event.workerId,event.workerName,event.department,event.location),
+    DB.prepare("INSERT INTO workers(id,name,department,location,created_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET department=excluded.department,location=excluded.location WHERE workers.profile_revision=0 AND workers.name=excluded.name AND (workers.department='' OR workers.department=excluded.department) AND (workers.location='' OR workers.location=excluded.location)").bind(event.workerId,event.workerName,event.department,event.location,now),
+    DB.prepare('INSERT INTO sync_events(id,device,digest,received_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM workers WHERE id=? AND (profile_revision>0 OR (name=? AND department=? AND location=?))) ON CONFLICT(id) DO NOTHING').bind(event.id,device.id,hash,now,event.workerId,event.workerName,event.department,event.location),
     DB.prepare('UPDATE devices SET last_seen=? WHERE id=?').bind(now,device.id),
    ]);
    const stored=await DB.prepare('SELECT device,digest FROM sync_events WHERE id=?').bind(event.id).first();
@@ -25,13 +31,13 @@ async function handle(req, config){
   }
   const visit=await DB.prepare('SELECT * FROM visits WHERE id=?').bind(event.visitId).first();
   if(visit&&(visit.device!==device.id||visit.worker!==event.workerId||visit.arrival!==event.arrival||(visit.revision===event.revision&&visit.departure!==event.departure)))return json({error:'Visit conflict; contact the administrator.'},409);
-  const worker=await DB.prepare('SELECT name FROM workers WHERE id=?').bind(event.workerId).first();
-  if(worker&&worker.name!==event.workerName)return json({error:'Worker ID is registered to a different name. Resolve it before retrying.'},409);
+  const worker=await DB.prepare('SELECT name,profile_revision FROM workers WHERE id=?').bind(event.workerId).first();
+  if(worker&&worker.profile_revision===0&&worker.name!==event.workerName)return json({error:'Worker ID is registered to a different name. Resolve it before retrying.'},409);
   const now=new Date().toISOString();
   await DB.batch([
    DB.prepare('INSERT INTO workers(id,name,created_at) SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM sync_events WHERE id=?) ON CONFLICT(id) DO NOTHING').bind(event.workerId,event.workerName,now,event.id),
-   DB.prepare('INSERT INTO visits(id,worker,device,arrival,departure,revision,received_at) SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sync_events WHERE id=?) AND EXISTS(SELECT 1 FROM workers WHERE id=? AND name=?) ON CONFLICT(id) DO UPDATE SET departure=excluded.departure,revision=excluded.revision,received_at=excluded.received_at WHERE excluded.revision>visits.revision AND excluded.device=visits.device AND excluded.worker=visits.worker AND excluded.arrival=visits.arrival').bind(event.visitId,event.workerId,device.id,event.arrival,event.departure,event.revision,now,event.id,event.workerId,event.workerName),
-   DB.prepare('INSERT INTO sync_events(id,device,digest,received_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM visits WHERE id=? AND worker=? AND device=? AND arrival=? AND (revision>? OR (revision=? AND departure IS ?))) AND EXISTS(SELECT 1 FROM workers WHERE id=? AND name=?) ON CONFLICT(id) DO NOTHING').bind(event.id,device.id,hash,now,event.visitId,event.workerId,device.id,event.arrival,event.revision,event.revision,event.departure,event.workerId,event.workerName),
+   DB.prepare('INSERT INTO visits(id,worker,device,arrival,departure,revision,received_at) SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sync_events WHERE id=?) AND EXISTS(SELECT 1 FROM workers WHERE id=? AND (name=? OR profile_revision>0)) ON CONFLICT(id) DO UPDATE SET departure=excluded.departure,revision=excluded.revision,received_at=excluded.received_at WHERE excluded.revision>visits.revision AND excluded.device=visits.device AND excluded.worker=visits.worker AND excluded.arrival=visits.arrival').bind(event.visitId,event.workerId,device.id,event.arrival,event.departure,event.revision,now,event.id,event.workerId,event.workerName),
+   DB.prepare('INSERT INTO sync_events(id,device,digest,received_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM visits WHERE id=? AND worker=? AND device=? AND arrival=? AND (revision>? OR (revision=? AND departure IS ?))) AND EXISTS(SELECT 1 FROM workers WHERE id=? AND (name=? OR profile_revision>0)) ON CONFLICT(id) DO NOTHING').bind(event.id,device.id,hash,now,event.visitId,event.workerId,device.id,event.arrival,event.revision,event.revision,event.departure,event.workerId,event.workerName),
    DB.prepare('UPDATE devices SET last_seen=? WHERE id=?').bind(now,device.id),
   ]);
   const stored=await DB.prepare('SELECT device,digest FROM sync_events WHERE id=?').bind(event.id).first();
@@ -43,12 +49,29 @@ async function handle(req, config){
  if(req.method!=='GET'&&req.headers.get('origin')!==url.origin)return json({error:'Same-origin request required.'},403);
  if(path==='/api/admin/state'&&req.method==='GET'){
   const [workers,visits,devices,audit]=await Promise.all([
-   DB.prepare('SELECT id,name,department,location FROM workers ORDER BY name').all(),
+   DB.prepare('SELECT id,name,department,location,profile_revision FROM workers ORDER BY name').all(),
    DB.prepare('SELECT v.*,d.name AS device_name,d.location FROM visits v JOIN devices d ON d.id=v.device ORDER BY arrival DESC LIMIT 10000').all(),
    DB.prepare('SELECT id,name,location,revoked,last_seen FROM devices ORDER BY created_at').all(),
    DB.prepare('SELECT action,at FROM audit ORDER BY at DESC LIMIT 100').all(),
   ]);
   return json({workers:workers.results,visits:visits.results,devices:devices.results,audit:audit.results,limit:10000});
+ }
+ if(path==='/api/admin/workers/update'&&req.method==='POST') {
+  const data=await body(req);
+  for(const [key,max] of [['id',100],['name',160],['department',100],['location',100],['reason',500]])if(typeof data[key]!=='string'||!data[key].trim()||data[key].length>max)return json({error:'Complete all fields within the length limits.'},400);
+  if(!Number.isSafeInteger(data.revision)||data.revision<0)return json({error:'Refresh the worker profile before editing.'},400);
+  const id=data.id.trim().toUpperCase(),previous=await DB.prepare('SELECT * FROM workers WHERE id=?').bind(id).first();
+  if(!previous)return json({error:'Worker not found.'},404);
+  if(previous.profile_revision!==data.revision)return json({error:'Another administrator changed this profile. Refresh and review their changes.'},409);
+  const name=data.name.trim(),department=data.department.trim(),location=data.location.trim();
+  const auditId=crypto.randomUUID(),now=new Date().toISOString();
+  const action=`Updated worker ${id}: name ${previous.name} → ${name}; department ${previous.department||'Not supplied'} → ${department}; assigned location ${previous.location||'Not supplied'} → ${location}. Reason: ${data.reason.trim()}`;
+  await DB.batch([
+   DB.prepare('INSERT INTO audit(id,actor,action,at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM workers WHERE id=? AND profile_revision=?)').bind(auditId,user,action,now,id,data.revision),
+   DB.prepare('UPDATE workers SET name=?,department=?,location=?,profile_revision=profile_revision+1 WHERE id=? AND profile_revision=?').bind(name,department,location,id,data.revision),
+  ]);
+  const saved=await DB.prepare('SELECT id FROM audit WHERE id=?').bind(auditId).first();
+  return saved?json({ok:true,revision:data.revision+1}):json({error:'Profile changed while saving. Refresh and try again.'},409);
  }
  if(path==='/api/admin/devices'&&req.method==='POST'){
   const data=await body(req);const name=String(data.name||'').trim(),location=String(data.location||'').trim();

@@ -49,6 +49,13 @@ class _SyncSettingsState extends State<SyncSettings> {
       );
       code.clear();
       await refresh();
+      if (mounted && method == 'syncNow') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Sync requested. The status below shows the result.'),
+          ),
+        );
+      }
     } on PlatformException catch (e) {
       if (mounted) {
         setState(() => error = e.message ?? 'Could not update connection.');
@@ -89,6 +96,11 @@ class _SyncSettingsState extends State<SyncSettings> {
         Text('${status['pending'] ?? 0} updates waiting to upload'),
         const SizedBox(height: 12),
         Text(status['message'] as String? ?? 'Loading connection status…'),
+        if ((status['lastSuccess'] as int? ?? 0) > 0)
+          Text(
+            'Last successful sync: ${DateTime.fromMillisecondsSinceEpoch(status['lastSuccess'] as int).toLocal()}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         if (status['running'] == true || busy) const LinearProgressIndicator(),
         if (error.isNotEmpty)
           Padding(

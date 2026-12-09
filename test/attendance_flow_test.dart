@@ -53,7 +53,16 @@ void main() {
               return null;
             case 'history':
               return visits;
-            case 'completeWorkerDetails':
+            case 'workers':
+              return [
+                {
+                  'id': 'EXISTING',
+                  'name': 'Existing Worker',
+                  'department': 'Finance',
+                  'location': 'HQ',
+                  'clockedIn': false,
+                },
+              ];
             case 'enrol':
               return null;
             default:
@@ -68,6 +77,8 @@ void main() {
   });
 
   Future<void> scan(WidgetTester tester) async {
+    await tester.ensureVisible(find.text('Scan my face'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Scan my face'));
     // The progress indicator keeps animating while confirmation is open.
     await tester.pump();
@@ -82,11 +93,17 @@ void main() {
     await tester.enterText(find.byType(TextField).at(1), ' Pilot Tester ');
     await tester.enterText(find.byType(TextField).at(2), ' Operations ');
     await tester.enterText(find.byType(TextField).at(3), ' Branch office ');
-    await tester.scrollUntilVisible(
-      find.text('Start enrolment'),
-      150,
-      scrollable: find.byType(Scrollable).first,
-    );
+    tester.testTextInput.hide();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    for (
+      var i = 0;
+      i < 10 && find.text('Start enrolment').hitTestable().evaluate().isEmpty;
+      i++
+    ) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, -200));
+      await tester.pumpAndSettle();
+    }
     await tester.tap(find.text('Start enrolment'));
     await tester.pumpAndSettle();
     expect(calls.where((c) => c.method == 'capture'), hasLength(3));
@@ -107,11 +124,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).at(0), 'BC-001');
     await tester.enterText(find.byType(TextField).at(1), 'Test Worker');
-    await tester.scrollUntilVisible(
-      find.text('Start enrolment'),
-      150,
-      scrollable: find.byType(Scrollable).first,
-    );
+    tester.testTextInput.hide();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    for (
+      var i = 0;
+      i < 10 && find.text('Start enrolment').hitTestable().evaluate().isEmpty;
+      i++
+    ) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, -200));
+      await tester.pumpAndSettle();
+    }
     await tester.tap(find.text('Start enrolment'));
     await tester.pumpAndSettle();
     expect(
@@ -121,29 +144,50 @@ void main() {
     expect(calls.where((c) => c.method == 'capture'), isEmpty);
   });
 
-  testWidgets('existing worker details save without capturing a face', (
+  testWidgets(
+    'workers are listed separately and cannot be edited on the kiosk',
+    (tester) async {
+      await tester.pumpWidget(const BioClock());
+      await tester.tap(find.text('Workers'));
+      await tester.pumpAndSettle();
+      expect(find.text('Existing Worker'), findsOneWidget);
+      expect(find.text('Department · Finance'), findsOneWidget);
+      expect(find.text('Complete existing worker details'), findsNothing);
+      expect(find.text('Start enrolment'), findsNothing);
+      await tester.enterText(find.byType(TextField), 'No match');
+      await tester.pumpAndSettle();
+      expect(find.text('No matching workers'), findsOneWidget);
+    },
+  );
+
+  testWidgets('duplicate staff ID is rejected before opening the camera', (
     tester,
   ) async {
     await tester.pumpWidget(const BioClock());
     await tester.tap(find.text('Enrol'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(0), '001');
-    await tester.enterText(find.byType(TextField).at(1), 'Test Worker');
+    await tester.enterText(find.byType(TextField).at(0), 'existing');
+    await tester.enterText(find.byType(TextField).at(1), 'Existing Worker');
     await tester.enterText(find.byType(TextField).at(2), 'Finance');
     await tester.enterText(find.byType(TextField).at(3), 'HQ');
-    await tester.scrollUntilVisible(
-      find.text('Complete existing worker details'),
-      150,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.tap(find.text('Complete existing worker details'));
+    tester.testTextInput.hide();
+    FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
-    expect(calls.map((c) => c.method), ['completeWorkerDetails']);
-    expect((calls.single.arguments as Map)['department'], 'Finance');
+    for (
+      var i = 0;
+      i < 10 && find.text('Start enrolment').hitTestable().evaluate().isEmpty;
+      i++
+    ) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, -200));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text('Start enrolment'));
+    await tester.pumpAndSettle();
     expect(
-      find.textContaining('Worker details saved and queued'),
+      find.textContaining('This staff ID is already enrolled.'),
       findsOneWidget,
     );
+    expect(calls.where((c) => c.method == 'capture'), isEmpty);
   });
 
   testWidgets('confirmed in and out display both times in history', (

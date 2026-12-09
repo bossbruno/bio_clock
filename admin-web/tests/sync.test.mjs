@@ -45,3 +45,39 @@ test('legacy attendance accepts later profile details, and conflicting or incomp
  assert.equal((await send({...event,id:crypto.randomUUID(),revision:2,departure:Date.now()})).status,200);
  assert.equal(db.prepare('SELECT department FROM workers').get().department,'Finance');db.close();
 });
+
+const adminHeaders={'oai-authenticated-user-id':'owner','oai-authenticated-user-email':'owner@example.test','Content-Type':'application/json',Origin:origin};
+const edit=(config,data,headers=adminHeaders)=>handleRequest(new Request(origin+'/api/admin/workers/update',{method:'POST',headers,body:JSON.stringify(data)}),config);
+test('only the signed-in same-origin administrator may edit worker details',async()=>{
+ const {db,config,send,event}=await setup();await send(event);
+ const change={id:'BC-001',name:'Corrected Name',department:'Finance',location:'HQ',reason:'Correct worker details',revision:0};
+ assert.equal((await edit(config,change,{'Content-Type':'application/json',Authorization:'Bearer '+'test-device-secret-'.repeat(4)})).status,403);
+ assert.equal((await edit(config,change,{...adminHeaders,Origin:'https://other.example'})).status,403);
+ assert.equal((await edit(config,{...change,reason:''})).status,400);
+ assert.equal((await edit(config,change)).status,200);
+ const w=db.prepare('SELECT * FROM workers').get();assert.equal(w.name,'Corrected Name');assert.equal(w.profile_revision,1);
+ const log=db.prepare('SELECT * FROM audit').get();assert.equal(log.actor,'owner');assert.match(log.action,/Correct worker details/);
+ assert.equal((await edit(config,{...change,name:'Overwrite'})).status,409);assert.equal(db.prepare('SELECT COUNT(*) n FROM audit').get().n,1);db.close();
+});
+test('admin edits survive old profile retries and queued attendance using the previous name',async()=>{
+ const {db,config,send,event}=await setup();await send(event);
+ const profile={id:crypto.randomUUID(),type:'worker',workerId:event.workerId,workerName:event.workerName,department:'Operations',location:'Branch office'};
+ await send(profile);await edit(config,{id:'BC-001',name:'Updated Name',department:'Finance',location:'HQ',reason:'Transfer',revision:0});
+ assert.equal((await send({...profile,id:crypto.randomUUID()})).status,200);
+ assert.equal((await send({...event,id:crypto.randomUUID(),revision:2,departure:Date.now()})).status,200);
+ const w=db.prepare('SELECT * FROM workers').get();assert.equal(w.name,'Updated Name');assert.equal(w.department,'Finance');assert.equal(w.location,'HQ');db.close();
+});
+test('authenticated kiosk downloads only requested profiles and revoked kiosk is rejected',async()=>{
+ const {db,config,send,event}=await setup();await send(event);
+ await edit(config,{id:'BC-001',name:'Updated Name',department:'Finance',location:'HQ',reason:'Correction',revision:0});
+ const fetchProfiles=ids=>handleRequest(new Request(origin+'/api/kiosk/profiles',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+'test-device-secret-'.repeat(4)},body:JSON.stringify({ids})}),config);
+ let r=await fetchProfiles(['bc-001','unknown']);assert.equal(r.status,200);let data=await r.json();assert.equal(data.workers.length,1);assert.equal(data.workers[0].name,'Updated Name');assert.equal(data.workers[0].profile_revision,1);
+ assert.equal((await fetchProfiles(Array(101).fill('BC-001'))).status,400);
+ db.prepare('UPDATE devices SET revoked=1').run();assert.equal((await fetchProfiles(['BC-001'])).status,401);db.close();
+});
+test('concurrent administrator edits cannot both succeed or create duplicate audit entries',async()=>{
+ const {db,config,send,event}=await setup();await send(event);
+ const change={id:'BC-001',name:'Corrected Name',department:'Finance',location:'HQ',reason:'Correct worker details',revision:0};
+ const results=await Promise.all([edit(config,change),edit(config,{...change,name:'Other Name'})]);
+ assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);assert.equal(db.prepare('SELECT COUNT(*) n FROM audit').get().n,1);db.close();
+});

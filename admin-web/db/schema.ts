@@ -6,6 +6,7 @@ export const devices = sqliteTable('devices', {
 });
 export const workers = sqliteTable('workers', {
  id: text('id').primaryKey(), name: text('name').notNull(),
+ profileRevision: integer('profile_revision').notNull().default(0),
  department: text('department').notNull().default(''), location: text('location').notNull().default(''), createdAt: text('created_at').notNull(),
 });
 export const visits = sqliteTable('visits', {

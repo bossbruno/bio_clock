@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'sync_settings.dart';
+import 'workers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -11,8 +12,47 @@ class BioClock extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'BioClock',
     theme: ThemeData(
-      colorSchemeSeed: const Color(0xff155c58),
       useMaterial3: true,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: const Color(0xff166b5b),
+        primary: const Color(0xff166b5b),
+        surface: Colors.white,
+      ),
+      scaffoldBackgroundColor: const Color(0xfff4f7f6),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Color(0xff103f3a),
+        foregroundColor: Colors.white,
+        centerTitle: false,
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xffe3eae7)),
+        ),
+        contentPadding: const EdgeInsets.all(16),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(54),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size.fromHeight(48),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+      navigationBarTheme: const NavigationBarThemeData(
+        backgroundColor: Colors.white,
+        indicatorColor: Color(0xffd5ecc4),
+      ),
     ),
     home: const Attendance(),
   );
@@ -35,8 +75,9 @@ class _AttendanceState extends State<Attendance> {
   String message = '';
   List<dynamic> history = [];
   static const titles = [
-    'Staff attendance',
-    'Staff enrolment',
+    'Your workday starts here.',
+    'Your people, organized.',
+    'Enrol a new worker',
     'Attendance history',
   ];
 
@@ -83,6 +124,12 @@ class _AttendanceState extends State<Attendance> {
     if (department.text.trim().isEmpty || location.text.trim().isEmpty) {
       return 'Enter a department and assigned location.';
     }
+    final workers = await api.invokeListMethod<dynamic>('workers') ?? [];
+    if (workers.any(
+      (w) => (w['id'] as String).toLowerCase() == id.text.trim().toLowerCase(),
+    )) {
+      return 'This staff ID is already enrolled. View the Workers tab; edit details on the admin website.';
+    }
     final samples = <Float32List>[];
     for (final prompt in [
       'Look straight ahead.',
@@ -111,22 +158,6 @@ class _AttendanceState extends State<Attendance> {
       setState(() => tab = 0);
     }
     return '$enrolled is enrolled.';
-  }
-
-  Future<String> completeDetails() async {
-    if (id.text.trim().isEmpty ||
-        name.text.trim().isEmpty ||
-        department.text.trim().isEmpty ||
-        location.text.trim().isEmpty) {
-      return 'Enter staff ID, full name, department and assigned location.';
-    }
-    await api.invokeMethod<void>('completeWorkerDetails', {
-      'id': id.text.trim(),
-      'name': name.text.trim(),
-      'department': department.text.trim(),
-      'location': location.text.trim(),
-    });
-    return 'Worker details saved and queued for sync. Existing face enrolment is unchanged.';
   }
 
   Future<String> clock() async {
@@ -170,10 +201,65 @@ class _AttendanceState extends State<Attendance> {
     return '${local.formatMediumDate(value)} · ${local.formatTimeOfDay(TimeOfDay.fromDateTime(value))}';
   }
 
+  Widget panel(Widget child, {Color color = Colors.white}) => Container(
+    padding: const EdgeInsets.all(24),
+    decoration: BoxDecoration(
+      color: color,
+      border: Border.all(color: const Color(0xffe3eae7)),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: child,
+  );
+
+  Widget field(
+    TextEditingController controller,
+    String label,
+    int limit, {
+    String? hint,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: TextField(
+      controller: controller,
+      enabled: !busy,
+      maxLength: limit,
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        counterText: '',
+      ),
+    ),
+  );
+
+  Future<void> selectTab(int next) async {
+    setState(() {
+      tab = next;
+      message = '';
+    });
+    if (next == 3) {
+      await run(() async {
+        history = await api.invokeListMethod<dynamic>('history') ?? [];
+        return history.isEmpty ? 'No attendance recorded yet.' : '';
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('BioClock'),
+      title: const Row(
+        children: [
+          Text(
+            'b·',
+            style: TextStyle(
+              color: Color(0xffd5ecc4),
+              fontWeight: FontWeight.w800,
+              fontSize: 32,
+            ),
+          ),
+          SizedBox(width: 10),
+          Text('BioClock', style: TextStyle(fontWeight: FontWeight.w700)),
+        ],
+      ),
       actions: [
         IconButton(
           tooltip: 'Admin connection',
@@ -188,133 +274,241 @@ class _AttendanceState extends State<Attendance> {
     ),
     bottomNavigationBar: NavigationBar(
       selectedIndex: tab,
-      onDestinationSelected: busy
-          ? null
-          : (next) {
-              setState(() {
-                tab = next;
-                message = '';
-              });
-              if (next == 2) {
-                run(() async {
-                  history =
-                      await api.invokeListMethod<dynamic>('history') ?? [];
-                  return history.isEmpty ? 'No attendance recorded yet.' : '';
-                });
-              }
-            },
+      onDestinationSelected: busy ? null : selectTab,
       destinations: const [
-        NavigationDestination(icon: Icon(Icons.schedule), label: 'Clock'),
-        NavigationDestination(icon: Icon(Icons.person_add_alt), label: 'Enrol'),
+        NavigationDestination(
+          icon: Icon(Icons.schedule_outlined),
+          selectedIcon: Icon(Icons.schedule),
+          label: 'Clock',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.people_outline),
+          selectedIcon: Icon(Icons.people),
+          label: 'Workers',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.person_add_alt_outlined),
+          selectedIcon: Icon(Icons.person_add_alt_1),
+          label: 'Enrol',
+        ),
         NavigationDestination(icon: Icon(Icons.history), label: 'History'),
       ],
     ),
     body: SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              titles[tab],
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-            if (busy) const LinearProgressIndicator(),
-            if (message.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(message),
-              ),
-            const SizedBox(height: 16),
-            if (tab == 2)
-              Expanded(
-                child: ListView.builder(
-                  itemCount: history.length,
-                  itemBuilder: (ctx, i) {
-                    final entry = history[i];
-                    final end = entry['departure'] as int?;
-                    return Card(
-                      child: ListTile(
-                        title: Text("${entry['name']} · ${entry['id']}"),
-                        subtitle: Text(
-                          "In · ${time(entry['arrival'])}\n${end == null ? 'Currently clocked in' : 'Out · ${time(end)}'}",
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 920),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'BIOCLOCK / SHARED KIOSK',
+                  style: TextStyle(
+                    fontSize: 11,
+                    letterSpacing: 1.6,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xff527164),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  titles[tab],
+                  style: const TextStyle(
+                    fontSize: 28,
+                    height: 1.15,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xff143e36),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                if (busy) const LinearProgressIndicator(),
+                if (message.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: const Color(0xffe9f1eb),
+                          borderRadius: BorderRadius.circular(12),
                         ),
+                        child: Text(message),
                       ),
-                    );
-                  },
+                    ),
+                  ),
+                Expanded(
+                  child: tab == 1
+                      ? const WorkerDirectory()
+                      : ListView(
+                          children: [
+                            if (tab == 0) ...[
+                              panel(
+                                Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    const Icon(
+                                      Icons.face_retouching_natural,
+                                      size: 76,
+                                      color: Color(0xff166b5b),
+                                    ),
+                                    const SizedBox(height: 20),
+                                    const Text(
+                                      'A simple start. A clear record.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 24,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xff143e36),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    const Text(
+                                      'Look at the front camera, check your name, then confirm your clock-in or clock-out.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        height: 1.5,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 24),
+                                    FilledButton.icon(
+                                      onPressed: busy ? null : () => run(clock),
+                                      icon: const Icon(Icons.face),
+                                      label: const Text('Scan my face'),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    const Text(
+                                      'Nothing is recorded until you confirm.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: Color(0xff527164),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                color: const Color(0xffe7efdf),
+                              ),
+                              const SizedBox(height: 18),
+                              panel(
+                                const Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(
+                                      Icons.offline_bolt_outlined,
+                                      color: Color(0xff166b5b),
+                                    ),
+                                    SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(
+                                        'Works offline. Attendance is saved on this device and uploads when it reconnects. Face data stays here.',
+                                        style: TextStyle(height: 1.5),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            if (tab == 2)
+                              panel(
+                                Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    const Text(
+                                      'NEW WORKER',
+                                      style: TextStyle(
+                                        letterSpacing: 1.5,
+                                        color: Color(0xff527164),
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    const Text(
+                                      'Create their profile, then capture three face samples.',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        height: 1.5,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 24),
+                                    field(
+                                      id,
+                                      'Staff ID',
+                                      100,
+                                      hint: 'e.g. BC-001',
+                                    ),
+                                    field(name, 'Full name', 160),
+                                    field(
+                                      department,
+                                      'Department',
+                                      100,
+                                      hint: 'e.g. Operations',
+                                    ),
+                                    field(
+                                      location,
+                                      'Assigned location',
+                                      100,
+                                      hint: 'e.g. Main office',
+                                    ),
+                                    const Text(
+                                      'Use the same staff ID on every kiosk. Assigned location is the worker’s workplace; attendance records the location of the kiosk used.',
+                                      style: TextStyle(
+                                        color: Color(0xff527164),
+                                        height: 1.5,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 24),
+                                    FilledButton.icon(
+                                      onPressed: busy ? null : () => run(enrol),
+                                      icon: const Icon(Icons.face),
+                                      label: const Text('Start enrolment'),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    const Text(
+                                      'Existing workers are listed under Workers. Only a signed-in administrator can edit their details on the website.',
+                                      style: TextStyle(height: 1.5),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            if (tab == 3)
+                              ...history.map((entry) {
+                                final end = entry['departure'] as int?;
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 12),
+                                  child: panel(
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          "${entry['name']} · ${entry['id']}",
+                                          style: const TextStyle(
+                                            fontSize: 17,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                          "In · ${time(entry['arrival'])}\n${end == null ? 'Currently clocked in' : 'Out · ${time(end)}'}",
+                                          style: const TextStyle(height: 1.7),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              }),
+                          ],
+                        ),
                 ),
-              )
-            else
-              Expanded(
-                child: ListView(
-                  children: tab == 0
-                      ? [
-                          FilledButton.icon(
-                            onPressed: busy ? null : () => run(clock),
-                            icon: const Icon(Icons.face),
-                            label: const Text('Scan my face'),
-                          ),
-                        ]
-                      : [
-                          TextField(
-                            controller: id,
-                            maxLength: 100,
-                            enabled: !busy,
-                            decoration: const InputDecoration(
-                              labelText: 'Staff ID',
-                            ),
-                          ),
-                          TextField(
-                            controller: name,
-                            maxLength: 160,
-                            enabled: !busy,
-                            decoration: const InputDecoration(
-                              labelText: 'Full name',
-                            ),
-                          ),
-                          TextField(
-                            controller: department,
-                            enabled: !busy,
-                            maxLength: 100,
-                            decoration: const InputDecoration(
-                              labelText: 'Department',
-                              hintText: 'e.g. Operations',
-                            ),
-                          ),
-                          TextField(
-                            controller: location,
-                            enabled: !busy,
-                            maxLength: 100,
-                            decoration: const InputDecoration(
-                              labelText: 'Assigned location',
-                              hintText: 'e.g. Main office',
-                              helperText:
-                                  'The workplace this worker is assigned to.',
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          const Text(
-                            'Capture three views of your face using the front camera. Your templates stay on this device.',
-                          ),
-                          const SizedBox(height: 12),
-                          FilledButton(
-                            onPressed: busy ? null : () => run(enrol),
-                            child: const Text('Start enrolment'),
-                          ),
-                          const SizedBox(height: 12),
-                          OutlinedButton(
-                            onPressed: busy ? null : () => run(completeDetails),
-                            child: const Text(
-                              'Complete existing worker details',
-                            ),
-                          ),
-                          const Text(
-                            'Already enrolled? Enter the same staff ID and full name, then complete the missing department and location without scanning again.',
-                          ),
-                        ],
-                ),
-              ),
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     ),

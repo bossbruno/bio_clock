@@ -54,42 +54,47 @@ internal class AttendanceSync(private val context: Context, private val db: Reco
     fun status(): Map<String, Any?> {
         val value = try { config() } catch (e: Exception) { null }
         return mapOf("connected" to (value!=null), "device" to value?.optString("name"), "location" to value?.optString("location"),
-            "pending" to db.pendingCount(), "running" to running.get(), "message" to prefs.getString("message", "Not connected to the admin website."))
+            "lastSuccess" to prefs.getLong("lastSuccess",0), "pending" to db.pendingCount(), "running" to running.get(), "message" to prefs.getString("message", "Not connected to the admin website."))
     }
     @Synchronized fun kick() {
         if (!running.compareAndSet(false,true)) return
         executor.execute {
-                try {
+            try {
                 val value=config() ?: return@execute
                 for ((id,payload) in db.pendingSync()) {
-                    val connection=URL("$ORIGIN/api/kiosk/events").openConnection() as HttpsURLConnection
-                    try {
-                        connection.requestMethod="POST"; connection.instanceFollowRedirects=false
-                        connection.connectTimeout=10000; connection.readTimeout=10000; connection.doOutput=true
-                        connection.setRequestProperty("Content-Type","application/json")
-                        connection.setRequestProperty("Authorization","Bearer ${value.getString("token")}")
-                        connection.setRequestProperty("OAI-Sites-Authorization","Bearer ${value.getString("gateway")}")
-                        connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-                        if (connection.responseCode !in 200..299) {
-                            val message=when(connection.responseCode) {
-                                401,403->"Connection rejected. Ask the administrator to check device access."
-                                409->"Attendance conflict. Ask the administrator to check the worker ID and profile details."
-                                400->"Attendance rejected. Check the phone date/time and contact the administrator."
-                                else->"Upload unavailable. Saved attendance will retry while the app is open."
-                            }
-                            error(message)
-                        }
-                        val response=connection.inputStream.bufferedReader().use { it.readText() }
-                        check(JSONObject(response).optString("accepted")==id) { "Upload was not acknowledged. Attendance remains queued." }
-                        db.acknowledgeSync(id)
-                    } finally { connection.disconnect() }
+                    val response = request(value, "/api/kiosk/events", payload)
+                    check(response.optString("accepted")==id) { "Upload was not acknowledged. Updates remain queued." }
+                    db.acknowledgeSync(id)
                 }
-                prefs.edit().putString("message", if(db.pendingCount()==0L) "All queued updates uploaded." else "More updates are queued; syncing will continue.").apply()
+                for(ids in db.workerIds().chunked(100).ifEmpty { listOf(emptyList<String>()) }) {
+                    val response=request(value,"/api/kiosk/profiles",JSONObject().put("ids",org.json.JSONArray(ids)).toString())
+                    db.applyWorkerProfiles(response.getJSONArray("workers"))
+                }
+                prefs.edit().putLong("lastSuccess",System.currentTimeMillis()).apply()
+                prefs.edit().putString("message", if(db.pendingCount()==0L) "Up to date. Uploads complete and worker details refreshed." else "More updates are queued; syncing will continue.").apply()
             } catch (e: Exception) {
                 val safe = if(e is IllegalStateException) e.message else "Could not connect. Attendance is saved and will retry while the app is open."
                 prefs.edit().putString("message",safe).apply()
             } finally { running.set(false) }
         }
+    }
+    private fun request(value: JSONObject, path: String, payload: String): JSONObject {
+        val connection=URL("$ORIGIN$path").openConnection() as HttpsURLConnection
+        try {
+            connection.requestMethod="POST";connection.instanceFollowRedirects=false
+            connection.connectTimeout=10000;connection.readTimeout=10000;connection.doOutput=true
+            connection.setRequestProperty("Content-Type","application/json")
+            connection.setRequestProperty("Authorization","Bearer ${value.getString("token")}")
+            connection.setRequestProperty("OAI-Sites-Authorization","Bearer ${value.getString("gateway")}")
+            connection.outputStream.use {it.write(payload.toByteArray(Charsets.UTF_8))}
+            if(connection.responseCode !in 200..299) error(when(connection.responseCode) {
+                401,403->"Connection rejected. Ask the administrator to check device access."
+                409->"Worker conflict. Ask the administrator to review this staff ID on the website."
+                400->"Update rejected. Check the phone date/time and worker details."
+                else->"Sync unavailable. Saved updates will retry while the app is open."
+            })
+            return JSONObject(connection.inputStream.bufferedReader().use {it.readText()})
+        } finally {connection.disconnect()}
     }
     fun close(){executor.execute { db.close() };executor.shutdown()}
 }
