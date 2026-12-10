@@ -8,6 +8,7 @@ import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private var pending: MethodChannel.Result? = null
+    private val admin by lazy { KioskAdmin(applicationContext) }
     private val db by lazy { Records(applicationContext) }
     private val sync by lazy { AttendanceSync(applicationContext, db) }
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -31,7 +32,12 @@ class MainActivity : FlutterActivity() {
             }
             worker.execute {
                 try {
+                    if(call.method in setOf("enrol","workers","history","syncStatus","configureSync","syncNow")) KioskAdmin.requireAccess()
                     val value: Any? = when(call.method) {
+                        "adminStatus" -> mapOf("configured" to admin.configured())
+                        "adminSetup" -> {admin.setup(call.argument<String>("username") ?: "",call.argument<String>("password") ?: "");null}
+                        "adminLogin" -> {admin.login(call.argument<String>("username") ?: "",call.argument<String>("password") ?: "");null}
+                        "adminLock" -> {KioskAdmin.lock();null}
                         "syncStatus" -> sync.status()
                         "configureSync" -> { sync.configure(call.argument<String>("bundle") ?: ""); sync.kick(); null }
                         "syncNow" -> { sync.kick(); null }
@@ -65,5 +71,6 @@ class MainActivity : FlutterActivity() {
             pending = null
         }
     }
-    override fun onDestroy() { handler.removeCallbacks(retrySync); worker.execute { sync.close() }; worker.shutdown(); super.onDestroy() }
+    override fun onStop() { if(pending==null) KioskAdmin.lock();super.onStop() }
+    override fun onDestroy() { KioskAdmin.lock(); handler.removeCallbacks(retrySync); worker.execute { sync.close() }; worker.shutdown(); super.onDestroy() }
 }

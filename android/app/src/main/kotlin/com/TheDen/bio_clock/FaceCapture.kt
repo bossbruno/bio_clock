@@ -166,5 +166,7 @@ class FaceCapture : ComponentActivity() {
         }
     }
 
+    override fun onStop() { if (!isFinishing && !isChangingConfigurations) KioskAdmin.lock(); super.onStop() }
+    override fun onUserLeaveHint() { KioskAdmin.lock();super.onUserLeaveHint() }
     override fun onDestroy() { worker.shutdown(); super.onDestroy() }
 }

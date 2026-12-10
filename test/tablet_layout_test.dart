@@ -1,8 +1,25 @@
 import 'package:bio_clock/main.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('bioclock/attendance'),
+          (call) async =>
+              call.method == 'adminStatus' ? {'configured': true} : null,
+        );
+  });
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('bioclock/attendance'),
+          null,
+        );
+  });
   for (final size in [
     const Size(1280, 800),
     const Size(1024, 600),
@@ -23,14 +40,8 @@ void main() {
         find.byKey(const ValueKey('kiosk-scan-button')).hitTestable(),
         findsOneWidget,
       );
-      expect(
-        find.byType(NavigationRail),
-        size.width >= 600 ? findsOneWidget : findsNothing,
-      );
-      expect(
-        find.byType(NavigationBar),
-        size.width < 600 ? findsOneWidget : findsNothing,
-      );
+      expect(find.byType(NavigationRail), findsNothing);
+      expect(find.byType(NavigationBar), findsOneWidget);
       expect(find.textContaining('Fingerprint'), findsNothing);
     });
   }
@@ -41,6 +52,8 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(const BioClock());
     await tester.tap(find.text('Enrol'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Unlock'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).at(0), 'BC-123');
     tester.view.physicalSize = const Size(1280, 800);

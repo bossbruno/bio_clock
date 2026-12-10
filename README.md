@@ -1,6 +1,6 @@
 # BioClock
 
-Android-first Flutter attendance pilot for a shared phone or tablet (Android 7.0 / API 24 or newer). Use **Enrol** to enter a staff ID and name and capture three views with the front camera. **Clock** scans a face and asks the employee to confirm the proposed arrival or departure. **History** lists open and completed visits.
+Android-first Flutter attendance pilot for a shared phone or tablet (Android 7.0 / API 24 or newer). Use **Enrol** to enter a staff ID and name and capture three views with the front camera. **Clock** scans a face and asks the employee to confirm the proposed arrival or departure. Worker management, attendance history and reports are available on the admin website.
 
 ## Run on Android
 
@@ -16,7 +16,7 @@ The first Android build needs internet access for Gradle dependencies and two Op
 
 Flutter handles attendance screens. CameraX selects the front lens. YuNet detects a single face and SFace extracts a normalised embedding on Android. SQLite stores the templates and visits locally. Model notices ship under Android assets/licenses.
 
-The pilot does not check liveness. Before operational use, measure missed and incorrect matches with enrolled and unenrolled people under normal kiosk lighting and review the pretrained model terms. The enrolment screen is currently available to anyone using the pilot.
+The pilot does not check liveness. Before operational use, measure missed and incorrect matches with enrolled and unenrolled people under normal kiosk lighting and review the pretrained model terms. Enrolment and connection settings require this tablet’s local admin login.
 
 ## Phone verification
 
@@ -24,8 +24,25 @@ Follow [the physical-device checklist](docs/phone-pilot-checklist.md) for restar
 
 ## Tablet kiosk layout
 
-The shared tablet is the primary attendance device. Wider windows use side navigation, a larger scan button and readable instructions; landscape tablets show scan and guidance panels side by side when space permits. Short landscape screens compact the illustration to keep Scan visible. Enrolment fields and worker cards use two columns on wide displays, while phones retain bottom navigation. Rotation preserves entered enrolment details.
+The shared tablet is the primary attendance device. All screen sizes keep Clock and Enrol in bottom navigation. Wider windows use a larger scan button and readable instructions; landscape tablets show scan and guidance panels side by side when space permits. Short landscape screens compact the illustration to keep Scan visible. Enrolment fields use two columns on wide displays. Rotation preserves entered enrolment details.
 
 The CameraX screen also adapts: landscape tablets place capture controls beside the preview; portrait and small windows keep controls beneath it. Capture and cancel use large touch targets. Front-camera selection and recognition thresholds are unchanged. The camera panel is a positioning guide, not a liveness check. Fingerprint controls are not displayed until hardware support is integrated.
 
-After rebuilding, test portrait and landscape on the target tablet: scan button visibility, preview orientation, capture/cancel, confirmation, worker search, keyboard access and rotating a partially filled enrolment form. Do not uninstall or clear storage to update.
+After rebuilding, test portrait and landscape on the target tablet: scan button visibility, preview orientation, capture/cancel, confirmation, admin login, keyboard access and rotating a partially filled enrolment form. Do not uninstall or clear storage to update.
+
+## Offline kiosk administrator
+
+Before handing a tablet to staff, tap **Enrol** and create its local admin name (3–80 characters) and password (12–128 characters). Confirm the password and keep it securely. Each tablet has its own credentials, separate from the website account; setup and subsequent sign-in work without internet. The first person to complete setup owns that kiosk account, so commission each tablet before deployment.
+
+Clock-in/out remains public. Enrol and the cloud connection button require authentication. Admin access expires after five minutes, when switching to Clock, after successful enrolment, after closing connection settings, or when leaving the app. Opening the built-in camera preserves the session; leaving the camera for another app locks it. Three face samples and the worker profile are saved locally and queued for the existing sync process. No worker edits, directory or history are exposed on the staff kiosk.
+
+Android stores a random-salted PBKDF2 password verifier in app-private storage (600,000 iterations), never the plaintext password. Native enrolment, worker/history reads and sync settings enforce the session independently of Flutter navigation. Five failed logins start a persistent retry delay, increasing to fifteen minutes. There is no default password or password recovery in this version. Do not clear app storage to recover access: doing so would erase unsynced attendance and face templates.
+
+### Verify on your device
+
+1. Install over the existing app. Set up the kiosk admin using Enrol.
+2. Enable airplane mode, close/reopen BioClock, and sign in with those credentials.
+3. Check that a wrong password cannot open enrolment or cloud settings.
+4. Enrol a worker, then confirm the app returns to Clock and Enrol requests login again.
+5. Clock in/out without admin credentials. Reconnect and verify the worker and attendance on the website.
+6. Check Clock, Done/lock, app backgrounding and five-minute expiry lock admin access. Verify ordinary capture/cancel and tablet rotation still work.
