@@ -109,7 +109,10 @@ class _AttendanceState extends State<Attendance> with WidgetsBindingObserver {
     final ok = await Navigator.of(
       context,
     ).push<bool>(MaterialPageRoute(builder: (_) => const AdminLogin()));
-    if (!mounted || ok != true) return false;
+    if (!mounted || ok != true) {
+      await lock();
+      return false;
+    }
     authorized = true;
     adminTimer = Timer(const Duration(minutes: 5), lock);
     return true;
@@ -154,6 +157,7 @@ class _AttendanceState extends State<Attendance> with WidgetsBindingObserver {
       final feedback = await action();
       if (mounted) setState(() => message = feedback);
     } on PlatformException catch (e) {
+      if (e.message == 'Administrator login required.') await lock();
       if (mounted) {
         setState(
           () => message = e.message ?? 'Could not complete the request.',
