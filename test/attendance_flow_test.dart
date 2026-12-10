@@ -22,6 +22,11 @@ void main() {
         .setMockMethodCallHandler(channel, (call) async {
           calls.add(call);
           switch (call.method) {
+            case 'adminStatus':
+              return {'configured': true};
+            case 'adminLogin':
+            case 'adminLock':
+              return null;
             case 'capture':
               return cancelCapture ? null : Float32List(128);
             case 'recognise':
@@ -89,6 +94,10 @@ void main() {
     await tester.pumpWidget(const BioClock());
     await tester.tap(find.text('Enrol'));
     await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), 'manager');
+    await tester.enterText(find.byType(TextField).at(1), 'test-password-123');
+    await tester.tap(find.text('Unlock'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).at(0), ' PILOT-01 ');
     await tester.enterText(find.byType(TextField).at(1), ' Pilot Tester ');
     await tester.enterText(find.byType(TextField).at(2), ' Operations ');
@@ -122,6 +131,10 @@ void main() {
     await tester.pumpWidget(const BioClock());
     await tester.tap(find.text('Enrol'));
     await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), 'manager');
+    await tester.enterText(find.byType(TextField).at(1), 'test-password-123');
+    await tester.tap(find.text('Unlock'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).at(0), 'BC-001');
     await tester.enterText(find.byType(TextField).at(1), 'Test Worker');
     tester.testTextInput.hide();
@@ -144,27 +157,15 @@ void main() {
     expect(calls.where((c) => c.method == 'capture'), isEmpty);
   });
 
-  testWidgets(
-    'workers are listed separately and cannot be edited on the kiosk',
-    (tester) async {
-      await tester.pumpWidget(const BioClock());
-      await tester.tap(find.text('Workers'));
-      await tester.pumpAndSettle();
-      expect(find.text('Existing Worker'), findsOneWidget);
-      expect(find.text('Department · Finance'), findsOneWidget);
-      expect(find.text('Complete existing worker details'), findsNothing);
-      expect(find.text('Start enrolment'), findsNothing);
-      await tester.enterText(find.byType(TextField), 'No match');
-      await tester.pumpAndSettle();
-      expect(find.text('No matching workers'), findsOneWidget);
-    },
-  );
-
   testWidgets('duplicate staff ID is rejected before opening the camera', (
     tester,
   ) async {
     await tester.pumpWidget(const BioClock());
     await tester.tap(find.text('Enrol'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), 'manager');
+    await tester.enterText(find.byType(TextField).at(1), 'test-password-123');
+    await tester.tap(find.text('Unlock'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).at(0), 'existing');
     await tester.enterText(find.byType(TextField).at(1), 'Existing Worker');
@@ -190,9 +191,7 @@ void main() {
     expect(calls.where((c) => c.method == 'capture'), isEmpty);
   });
 
-  testWidgets('confirmed in and out display both times in history', (
-    tester,
-  ) async {
+  testWidgets('confirmed in and out record both times', (tester) async {
     await tester.pumpWidget(const BioClock());
     await scan(tester);
     expect(calls.where((c) => c.method == 'record'), isEmpty);
@@ -207,12 +206,8 @@ void main() {
     expect(records, hasLength(2));
     expect((records[0].arguments as Map)['visit'], isNull);
     expect((records[1].arguments as Map)['visit'], 1);
-    await tester.tap(find.text('History'));
-    await tester.pumpAndSettle();
-    expect(find.text('Pilot Tester · PILOT-01'), findsOneWidget);
-    expect(find.textContaining('In ·'), findsOneWidget);
-    expect(find.textContaining('Out ·'), findsOneWidget);
-    expect(find.text('Currently clocked in'), findsNothing);
+    expect(visits.single['departure'], isNotNull);
+    expect(find.text('History'), findsNothing);
   });
 
   testWidgets('cancelling a match never records attendance', (tester) async {
@@ -222,9 +217,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Attendance cancelled.'), findsOneWidget);
     expect(calls.where((c) => c.method == 'record'), isEmpty);
-    await tester.tap(find.text('History'));
-    await tester.pumpAndSettle();
-    expect(find.text('No attendance recorded yet.'), findsOneWidget);
+    expect(visits, isEmpty);
   });
 
   testWidgets('rejected recognition never offers confirmation or records', (

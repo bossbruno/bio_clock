@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'sync_settings.dart';
-import 'workers.dart';
+import 'admin_login.dart';
+import 'dart:async';
 import 'kiosk_scan.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -65,7 +66,66 @@ class Attendance extends StatefulWidget {
   State<Attendance> createState() => _AttendanceState();
 }
 
-class _AttendanceState extends State<Attendance> {
+class _AttendanceState extends State<Attendance> with WidgetsBindingObserver {
+  Timer? adminTimer;
+  bool capturing = false;
+  bool authorized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused && !capturing) lock();
+  }
+
+  Future<void> lock() async {
+    adminTimer?.cancel();
+    if (mounted) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      setState(() {
+        authorized = false;
+        tab = 0;
+      });
+      id.clear();
+      name.clear();
+      department.clear();
+      location.clear();
+    }
+    try {
+      await api.invokeMethod<void>("adminLock");
+    } on PlatformException {
+      /* Already locked on Android stop. */
+    } on MissingPluginException {
+      /* Non-Android preview. */
+    }
+  }
+
+  Future<bool> authorize() async {
+    if (authorized) return true;
+    final ok = await Navigator.of(
+      context,
+    ).push<bool>(MaterialPageRoute(builder: (_) => const AdminLogin()));
+    if (!mounted || ok != true) {
+      await lock();
+      return false;
+    }
+    authorized = true;
+    adminTimer = Timer(const Duration(minutes: 5), lock);
+    return true;
+  }
+
+  Future<void> connection() async {
+    if (!await authorize() || !mounted) return;
+    await Navigator.of(
+      context,
+    ).push<void>(MaterialPageRoute(builder: (_) => const SyncSettings()));
+    await lock();
+  }
+
   static const api = MethodChannel('bioclock/attendance');
   final id = TextEditingController();
   final name = TextEditingController();
@@ -74,16 +134,12 @@ class _AttendanceState extends State<Attendance> {
   int tab = 0;
   bool busy = false;
   String message = '';
-  List<dynamic> history = [];
-  static const titles = [
-    'Your workday starts here.',
-    'Your people, organized.',
-    'Enrol a new worker',
-    'Attendance history',
-  ];
+  static const titles = ['Your workday starts here.', 'Enrol a new worker'];
 
   @override
   void dispose() {
+    adminTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     id.dispose();
     name.dispose();
     department.dispose();
@@ -101,6 +157,7 @@ class _AttendanceState extends State<Attendance> {
       final feedback = await action();
       if (mounted) setState(() => message = feedback);
     } on PlatformException catch (e) {
+      if (e.message == 'Administrator login required.') await lock();
       if (mounted) {
         setState(
           () => message = e.message ?? 'Could not complete the request.',
@@ -115,8 +172,14 @@ class _AttendanceState extends State<Attendance> {
     }
   }
 
-  Future<Float32List?> capture(String prompt) =>
-      api.invokeMethod<Float32List>('capture', {'prompt': prompt});
+  Future<Float32List?> capture(String prompt) async {
+    capturing = true;
+    try {
+      return await api.invokeMethod<Float32List>('capture', {'prompt': prompt});
+    } finally {
+      capturing = false;
+    }
+  }
 
   Future<String> enrol() async {
     if (name.text.trim().isEmpty || id.text.trim().isEmpty) {
@@ -129,7 +192,7 @@ class _AttendanceState extends State<Attendance> {
     if (workers.any(
       (w) => (w['id'] as String).toLowerCase() == id.text.trim().toLowerCase(),
     )) {
-      return 'This staff ID is already enrolled. View the Workers tab; edit details on the admin website.';
+      return 'This staff ID is already enrolled. View and edit details on the admin website.';
     }
     final samples = <Float32List>[];
     for (final prompt in [
@@ -137,9 +200,11 @@ class _AttendanceState extends State<Attendance> {
       'Turn slightly to your left.',
       'Turn slightly to your right.',
     ]) {
+      if (!authorized) return 'Admin session ended. Sign in to enrol again.';
       final sample = await capture(
         'Sample ${samples.length + 1} of 3 · $prompt',
       );
+      if (!authorized) return 'Admin session ended. Sign in to enrol again.';
       if (sample == null) return 'Enrolment cancelled.';
       samples.add(sample);
     }
@@ -158,6 +223,7 @@ class _AttendanceState extends State<Attendance> {
       location.clear();
       setState(() => tab = 0);
     }
+    await lock();
     return '$enrolled is enrolled.';
   }
 
@@ -202,12 +268,6 @@ class _AttendanceState extends State<Attendance> {
     return "${match['name']} clocked ${match['visit'] == null ? 'in' : 'out'}.";
   }
 
-  String time(int ms) {
-    final value = DateTime.fromMillisecondsSinceEpoch(ms);
-    final local = MaterialLocalizations.of(context);
-    return '${local.formatMediumDate(value)} · ${local.formatTimeOfDay(TimeOfDay.fromDateTime(value))}';
-  }
-
   Widget panel(Widget child, {Color color = Colors.white}) => Container(
     padding: const EdgeInsets.all(24),
     decoration: BoxDecoration(
@@ -238,14 +298,14 @@ class _AttendanceState extends State<Attendance> {
   );
 
   Future<void> selectTab(int next) async {
-    setState(() {
-      tab = next;
-      message = '';
-    });
-    if (next == 3) {
-      await run(() async {
-        history = await api.invokeListMethod<dynamic>('history') ?? [];
-        return history.isEmpty ? 'No attendance recorded yet.' : '';
+    if (next == 0) {
+      await lock();
+      return;
+    }
+    if (await authorize() && mounted) {
+      setState(() {
+        tab = 1;
+        message = '';
       });
     }
   }
@@ -273,86 +333,22 @@ class _AttendanceState extends State<Attendance> {
           IconButton(
             tooltip: 'Admin connection',
             icon: const Icon(Icons.cloud_sync_outlined),
-            onPressed: busy
-                ? null
-                : () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const SyncSettings(),
-                    ),
-                  ),
+            onPressed: busy ? null : connection,
           ),
         ],
       ),
-      bottomNavigationBar: tablet
-          ? null
-          : NavigationBar(
-              selectedIndex: tab,
-              onDestinationSelected: busy ? null : selectTab,
-              destinations: const [
-                NavigationDestination(
-                  icon: Icon(Icons.schedule_outlined),
-                  selectedIcon: Icon(Icons.schedule),
-                  label: 'Clock',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.people_outline),
-                  selectedIcon: Icon(Icons.people),
-                  label: 'Workers',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.person_add_alt_outlined),
-                  selectedIcon: Icon(Icons.person_add_alt_1),
-                  label: 'Enrol',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.history),
-                  label: 'History',
-                ),
-              ],
-            ),
-      body: Row(
-        children: [
-          if (tablet)
-            LayoutBuilder(
-              builder: (context, constraints) => SingleChildScrollView(
-                child: SizedBox(
-                  height: constraints.maxHeight < 400
-                      ? 400
-                      : constraints.maxHeight,
-                  child: NavigationRail(
-                    extended: MediaQuery.sizeOf(context).width >= 1100,
-                    labelType: MediaQuery.sizeOf(context).width >= 1100
-                        ? NavigationRailLabelType.none
-                        : NavigationRailLabelType.all,
-                    backgroundColor: const Color(0xffe9f1eb),
-                    indicatorColor: const Color(0xffd5ecc4),
-                    selectedIndex: tab,
-                    onDestinationSelected: busy ? null : selectTab,
-                    destinations: const [
-                      NavigationRailDestination(
-                        icon: Icon(Icons.schedule),
-                        label: Text('Clock'),
-                      ),
-                      NavigationRailDestination(
-                        icon: Icon(Icons.people_outline),
-                        label: Text('Workers'),
-                      ),
-                      NavigationRailDestination(
-                        icon: Icon(Icons.person_add_alt),
-                        label: Text('Enrol'),
-                      ),
-                      NavigationRailDestination(
-                        icon: Icon(Icons.history),
-                        label: Text('History'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          Expanded(child: content(tablet)),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: tab,
+        onDestinationSelected: busy ? null : selectTab,
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.schedule), label: 'Clock'),
+          NavigationDestination(
+            icon: Icon(Icons.admin_panel_settings_outlined),
+            label: 'Enrol',
+          ),
         ],
       ),
+      body: content(tablet),
     );
   }
 
@@ -407,135 +403,111 @@ class _AttendanceState extends State<Attendance> {
                   ),
                 ),
               Expanded(
-                child: tab == 1
-                    ? const WorkerDirectory()
-                    : ListView(
-                        children: [
-                          if (tab == 0)
-                            KioskScanPanel(
-                              tablet: tablet,
-                              onScan: busy ? null : () => run(clock),
+                child: ListView(
+                  children: [
+                    if (tab == 0)
+                      KioskScanPanel(
+                        tablet: tablet,
+                        onScan: busy ? null : () => run(clock),
+                      ),
+                    if (tab == 1)
+                      panel(
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            TextButton.icon(
+                              onPressed: busy ? null : lock,
+                              icon: const Icon(Icons.lock_outline),
+                              label: const Text('Done · lock admin'),
                             ),
-                          if (tab == 2)
-                            panel(
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  const Text(
-                                    'NEW WORKER',
-                                    style: TextStyle(
-                                      letterSpacing: 1.5,
-                                      color: Color(0xff527164),
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  const Text(
-                                    'Create their profile, then capture three face samples.',
-                                    style: TextStyle(fontSize: 16, height: 1.5),
-                                  ),
-                                  const SizedBox(height: 24),
-                                  LayoutBuilder(
-                                    builder: (context, constraints) {
-                                      final fields = [
-                                        field(
-                                          id,
-                                          'Staff ID',
-                                          100,
-                                          hint: 'e.g. BC-001',
-                                        ),
-                                        field(name, 'Full name', 160),
-                                        field(
-                                          department,
-                                          'Department',
-                                          100,
-                                          hint: 'e.g. Operations',
-                                        ),
-                                        field(
-                                          location,
-                                          'Assigned location',
-                                          100,
-                                          hint: 'e.g. Main office',
-                                        ),
-                                      ];
-                                      if (constraints.maxWidth < 760) {
-                                        return Column(children: fields);
-                                      }
-                                      return Column(
-                                        children: [
-                                          Row(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Expanded(child: fields[0]),
-                                              const SizedBox(width: 20),
-                                              Expanded(child: fields[1]),
-                                            ],
-                                          ),
-                                          Row(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Expanded(child: fields[2]),
-                                              const SizedBox(width: 20),
-                                              Expanded(child: fields[3]),
-                                            ],
-                                          ),
-                                        ],
-                                      );
-                                    },
-                                  ),
-                                  const Text(
-                                    'Use the same staff ID on every kiosk. Assigned location is the worker’s workplace; attendance records the location of the kiosk used.',
-                                    style: TextStyle(
-                                      color: Color(0xff527164),
-                                      height: 1.5,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 24),
-                                  FilledButton.icon(
-                                    onPressed: busy ? null : () => run(enrol),
-                                    icon: const Icon(Icons.face),
-                                    label: const Text('Start enrolment'),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  const Text(
-                                    'Existing workers are listed under Workers. Only a signed-in administrator can edit their details on the website.',
-                                    style: TextStyle(height: 1.5),
-                                  ),
-                                ],
+                            const Text(
+                              'NEW WORKER',
+                              style: TextStyle(
+                                letterSpacing: 1.5,
+                                color: Color(0xff527164),
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12,
                               ),
                             ),
-                          if (tab == 3)
-                            ...history.map((entry) {
-                              final end = entry['departure'] as int?;
-                              return Padding(
-                                padding: const EdgeInsets.only(bottom: 12),
-                                child: panel(
-                                  Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        "${entry['name']} · ${entry['id']}",
-                                        style: const TextStyle(
-                                          fontSize: 17,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 12),
-                                      Text(
-                                        "In · ${time(entry['arrival'])}\n${end == null ? 'Currently clocked in' : 'Out · ${time(end)}'}",
-                                        style: const TextStyle(height: 1.7),
-                                      ),
-                                    ],
+                            const SizedBox(height: 8),
+                            const Text(
+                              'Create their profile, then capture three face samples.',
+                              style: TextStyle(fontSize: 16, height: 1.5),
+                            ),
+                            const SizedBox(height: 24),
+                            LayoutBuilder(
+                              builder: (context, constraints) {
+                                final fields = [
+                                  field(
+                                    id,
+                                    'Staff ID',
+                                    100,
+                                    hint: 'e.g. BC-001',
                                   ),
-                                ),
-                              );
-                            }),
-                        ],
+                                  field(name, 'Full name', 160),
+                                  field(
+                                    department,
+                                    'Department',
+                                    100,
+                                    hint: 'e.g. Operations',
+                                  ),
+                                  field(
+                                    location,
+                                    'Assigned location',
+                                    100,
+                                    hint: 'e.g. Main office',
+                                  ),
+                                ];
+                                if (constraints.maxWidth < 760) {
+                                  return Column(children: fields);
+                                }
+                                return Column(
+                                  children: [
+                                    Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Expanded(child: fields[0]),
+                                        const SizedBox(width: 20),
+                                        Expanded(child: fields[1]),
+                                      ],
+                                    ),
+                                    Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Expanded(child: fields[2]),
+                                        const SizedBox(width: 20),
+                                        Expanded(child: fields[3]),
+                                      ],
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                            const Text(
+                              'Use the same staff ID on every kiosk. Assigned location is the worker’s workplace; attendance records the location of the kiosk used.',
+                              style: TextStyle(
+                                color: Color(0xff527164),
+                                height: 1.5,
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+                            FilledButton.icon(
+                              onPressed: busy ? null : () => run(enrol),
+                              icon: const Icon(Icons.face),
+                              label: const Text('Start enrolment'),
+                            ),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Manage existing workers and attendance history on the admin website. Enrolment works offline; records sync when connected.',
+                              style: TextStyle(height: 1.5),
+                            ),
+                          ],
+                        ),
                       ),
+                  ],
+                ),
               ),
             ],
           ),
