@@ -12,6 +12,7 @@ export const workers = sqliteTable('workers', {
 export const visits = sqliteTable('visits', {
  id: text('id').primaryKey(), worker: text('worker').notNull(), device: text('device').notNull(),
  arrival: integer('arrival').notNull(), departure: integer('departure'), revision: integer('revision').notNull(),
+ clockOutReason: text('clock_out_reason'), autoDeparture: integer('auto_departure'),
  receivedAt: text('received_at').notNull(),
 });
 export const syncEvents = sqliteTable('sync_events', {
