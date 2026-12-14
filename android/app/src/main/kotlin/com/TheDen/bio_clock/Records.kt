@@ -8,13 +8,13 @@ import java.nio.ByteBuffer
 import java.util.UUID
 import org.json.JSONObject
 
-internal class Records(ctx: Context, private val clock: () -> Long = System::currentTimeMillis) : SQLiteOpenHelper(ctx, "bioclock.db", null, 5) {
+internal class Records(ctx: Context, private val clock: () -> Long = System::currentTimeMillis) : SQLiteOpenHelper(ctx, "bioclock.db", null, 6) {
     private val context = ctx.applicationContext
     override fun onConfigure(db: SQLiteDatabase) = db.setForeignKeyConstraintsEnabled(true)
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE staff(id TEXT PRIMARY KEY COLLATE NOCASE, name TEXT NOT NULL, department TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', profile_revision INTEGER NOT NULL DEFAULT -1)")
         db.execSQL("CREATE TABLE samples(staff TEXT NOT NULL REFERENCES staff(id), vector BLOB NOT NULL)")
-        db.execSQL("CREATE TABLE visits(seq INTEGER PRIMARY KEY, staff TEXT NOT NULL REFERENCES staff(id), arrival INTEGER NOT NULL, departure INTEGER, clock_out_reason TEXT, remote_id TEXT NOT NULL UNIQUE)")
+        db.execSQL("CREATE TABLE visits(seq INTEGER PRIMARY KEY, staff TEXT NOT NULL REFERENCES staff(id), arrival INTEGER NOT NULL, departure INTEGER, clock_out_reason TEXT, auto_clock_out_minute INTEGER NOT NULL DEFAULT 0, remote_id TEXT NOT NULL UNIQUE)")
         db.execSQL("CREATE UNIQUE INDEX open_staff ON visits(staff) WHERE departure IS NULL")
         createOutbox(db)
     }
@@ -34,20 +34,33 @@ internal class Records(ctx: Context, private val clock: () -> Long = System::cur
             db.execSQL("ALTER TABLE staff ADD COLUMN department TEXT NOT NULL DEFAULT ''")
             db.execSQL("ALTER TABLE staff ADD COLUMN location TEXT NOT NULL DEFAULT ''")
         }
+        if (old < 6) db.execSQL("ALTER TABLE visits ADD COLUMN auto_clock_out_minute INTEGER NOT NULL DEFAULT 0")
         if (old < 5) db.execSQL("ALTER TABLE visits ADD COLUMN clock_out_reason TEXT")
         if (old < 4) db.execSQL("ALTER TABLE staff ADD COLUMN profile_revision INTEGER NOT NULL DEFAULT -1")
     }
-    // Ghana attendance policy: the first midnight after arrival, independent of device timezone.
-    internal fun midnightAfter(arrival: Long): Long = (arrival / 86400000L + 1) * 86400000L
+    // Cache the administrator's policy for new visits, including offline clock-ins.
+    private val policyPrefs = context.getSharedPreferences("attendance_policy", Context.MODE_PRIVATE)
+    fun autoClockOutMinute(): Int = policyPrefs.getInt("minute", 0)
+    fun setAutoClockOutMinute(minute: Int) {
+        require(minute in 0..1439) { "Invalid auto clock-out time." }
+        check(policyPrefs.edit().putInt("minute", minute).commit())
+    }
+    internal fun midnightAfter(arrival: Long): Long = cutoffAfter(arrival, 0)
+    internal fun cutoffAfter(arrival: Long, minute: Int): Long {
+        val today = arrival / 86400000L * 86400000L + minute * 60000L
+        return if (today > arrival) today else today + 86400000L
+    }
     fun autoClockOut(now: Long = clock()): Int {
         val db = writableDatabase
         db.beginTransaction()
         var count = 0
         try {
-            db.rawQuery("SELECT seq,arrival FROM visits WHERE departure IS NULL AND arrival<?", arrayOf((now / 86400000L * 86400000L).toString())).use { c ->
+            db.rawQuery("SELECT seq,arrival,auto_clock_out_minute FROM visits WHERE departure IS NULL", null).use { c ->
                 while (c.moveToNext()) {
+                    val departure = cutoffAfter(c.getLong(1), c.getInt(2))
+                    if (departure > now) continue
                     val seq = c.getLong(0)
-                    db.update("visits", ContentValues().apply { put("departure", midnightAfter(c.getLong(1))); put("clock_out_reason", "auto") }, "seq=? AND departure IS NULL", arrayOf(seq.toString()))
+                    db.update("visits", ContentValues().apply { put("departure", departure); put("clock_out_reason", "auto") }, "seq=? AND departure IS NULL", arrayOf(seq.toString()))
                     queueVisit(db, seq, 2)
                     count++
                 }
@@ -145,7 +158,7 @@ internal class Records(ctx: Context, private val clock: () -> Long = System::cur
         try {
             require(openVisit(id) == visit) { "Attendance changed. Scan again." }
             val seq = if (visit == null) {
-                db.insertOrThrow("visits", null, ContentValues().apply { put("staff", id); put("arrival", now); put("remote_id", UUID.randomUUID().toString()) })
+                db.insertOrThrow("visits", null, ContentValues().apply { put("staff", id); put("arrival", now); put("auto_clock_out_minute", autoClockOutMinute()); put("remote_id", UUID.randomUUID().toString()) })
             } else {
                 require(db.update("visits", ContentValues().apply { put("departure", now) },
                     "seq=? AND arrival<=?", arrayOf(visit.toString(), now.toString())) == 1) { "Check the device time." }
@@ -156,13 +169,14 @@ internal class Records(ctx: Context, private val clock: () -> Long = System::cur
         } finally { db.endTransaction() }
     }
     private fun queueVisit(db: SQLiteDatabase, seq: Long, revision: Int) {
-        db.rawQuery("SELECT v.remote_id,s.id,s.name,v.arrival,v.departure,v.clock_out_reason FROM visits v JOIN staff s ON s.id=v.staff WHERE v.seq=?", arrayOf(seq.toString())).use { c ->
+        db.rawQuery("SELECT v.remote_id,s.id,s.name,v.arrival,v.departure,v.clock_out_reason,v.auto_clock_out_minute FROM visits v JOIN staff s ON s.id=v.staff WHERE v.seq=?", arrayOf(seq.toString())).use { c ->
             check(c.moveToFirst())
             val eventId = UUID.randomUUID().toString()
             val payload = JSONObject().put("id", eventId).put("visitId", c.getString(0))
                 .put("workerId", c.getString(1)).put("workerName", c.getString(2))
                 .put("arrival", c.getLong(3)).put("departure", if (c.isNull(4)) JSONObject.NULL else c.getLong(4))
                 .put("revision", revision)
+            if (c.getInt(6) != 0) payload.put("autoClockOutMinute", c.getInt(6))
             if (!c.isNull(5)) payload.put("clockOutReason", c.getString(5))
             db.insertOrThrow("sync_outbox", null, ContentValues().apply { put("id", eventId); put("payload", payload.toString()) })
         }

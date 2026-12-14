@@ -1,16 +1,17 @@
-import { midnightAfter, closeOverdueVisits, attendanceView } from './day-boundary.mjs';
+import { cutoffAfter, readPolicy, closeOverdueVisits, attendanceView } from './day-boundary.mjs';
 import { validateEvent, validateWorker, digest } from './validation.mjs';
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
 async function body(req){if(!req.headers.get('content-type')?.includes('application/json'))throw Error('JSON required.');const text=await req.text();if(text.length>12000)throw Error('Request too large.');return JSON.parse(text);}
 async function handle(req, config){
  const {DB,ADMIN_EMAIL,KIOSK_GATEWAY_TOKEN}=config;const url=new URL(req.url),path=url.pathname;
  if(!DB)return json({error:'Database unavailable.'},503);
- if(['/api/kiosk/events','/api/kiosk/profiles'].includes(path)&&req.method==='POST'){
+ if(['/api/kiosk/events','/api/kiosk/profiles','/api/kiosk/policy'].includes(path)&&req.method==='POST'){
   const token=req.headers.get('authorization')?.replace(/^Bearer /,'')||'';
   if(token.length<40||token.length>200)return json({error:'Device authorization required.'},401);
   const device=await DB.prepare('SELECT * FROM devices WHERE token_hash=? AND revoked=0').bind(await digest(token)).first();
   if(!device)return json({error:'Device is not registered or has been revoked.'},401);
   const data=await body(req);
+  if(path==='/api/kiosk/policy')return json(await readPolicy(DB));
   if(path==='/api/kiosk/profiles') {
    if(!Array.isArray(data.ids)||data.ids.length>100||data.ids.some(id=>typeof id!=='string'||!id.trim()||id.length>100))return json({error:'Invalid worker IDs.'},400);
    const ids=[...new Set(data.ids.map(id=>id.trim().toUpperCase()))];
@@ -31,15 +32,15 @@ async function handle(req, config){
    return stored&&stored.device===device.id&&stored.digest===hash?json({accepted:event.id}):json({error:'Worker details conflict. Use the same details on every kiosk.'},409);
   }
   const visit=await DB.prepare('SELECT * FROM visits WHERE id=?').bind(event.visitId).first();
-  if(visit&&(visit.device!==device.id||visit.worker!==event.workerId||visit.arrival!==event.arrival||(visit.revision===event.revision&&(visit.departure!==event.departure||(visit.clock_out_reason??null)!==(event.clockOutReason??null)))))return json({error:'Visit conflict; contact the administrator.'},409);
+  if(visit&&(visit.device!==device.id||visit.worker!==event.workerId||visit.arrival!==event.arrival||visit.auto_clock_out_minute!==(event.autoClockOutMinute??0)||(visit.revision===event.revision&&(visit.departure!==event.departure||(visit.clock_out_reason??null)!==(event.clockOutReason??null)))))return json({error:'Visit conflict; contact the administrator.'},409);
   const worker=await DB.prepare('SELECT name,profile_revision FROM workers WHERE id=?').bind(event.workerId).first();
   if(worker&&worker.profile_revision===0&&worker.name!==event.workerName)return json({error:'Worker ID is registered to a different name. Resolve it before retrying.'},409);
   const now=new Date().toISOString();
   await DB.batch([
    DB.prepare('INSERT INTO workers(id,name,created_at) SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM sync_events WHERE id=?) ON CONFLICT(id) DO NOTHING').bind(event.workerId,event.workerName,now,event.id),
-   DB.prepare('INSERT INTO visits(id,worker,device,arrival,departure,revision,received_at,clock_out_reason) SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sync_events WHERE id=?) AND EXISTS(SELECT 1 FROM workers WHERE id=? AND (name=? OR profile_revision>0)) ON CONFLICT(id) DO UPDATE SET departure=excluded.departure,revision=excluded.revision,received_at=excluded.received_at,clock_out_reason=excluded.clock_out_reason WHERE excluded.revision>visits.revision AND excluded.device=visits.device AND excluded.worker=visits.worker AND excluded.arrival=visits.arrival').bind(event.visitId,event.workerId,device.id,event.arrival,event.departure,event.revision,now,event.clockOutReason??null,event.id,event.workerId,event.workerName),
-   DB.prepare('INSERT INTO sync_events(id,device,digest,received_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM visits WHERE id=? AND worker=? AND device=? AND arrival=? AND (revision>? OR (revision=? AND departure IS ? AND clock_out_reason IS ?))) AND EXISTS(SELECT 1 FROM workers WHERE id=? AND (name=? OR profile_revision>0)) ON CONFLICT(id) DO NOTHING').bind(event.id,device.id,hash,now,event.visitId,event.workerId,device.id,event.arrival,event.revision,event.revision,event.departure,event.clockOutReason??null,event.workerId,event.workerName),
-   DB.prepare("UPDATE visits SET auto_departure=? WHERE id=? AND device=? AND arrival=? AND (clock_out_reason='auto' OR departure>?)").bind(midnightAfter(event.arrival),event.visitId,device.id,event.arrival,midnightAfter(event.arrival)),
+   DB.prepare('INSERT INTO visits(id,worker,device,arrival,departure,revision,received_at,clock_out_reason,auto_clock_out_minute) SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sync_events WHERE id=?) AND EXISTS(SELECT 1 FROM workers WHERE id=? AND (name=? OR profile_revision>0)) ON CONFLICT(id) DO UPDATE SET departure=excluded.departure,revision=excluded.revision,received_at=excluded.received_at,clock_out_reason=excluded.clock_out_reason WHERE excluded.revision>visits.revision AND excluded.device=visits.device AND excluded.worker=visits.worker AND excluded.arrival=visits.arrival AND excluded.auto_clock_out_minute=visits.auto_clock_out_minute').bind(event.visitId,event.workerId,device.id,event.arrival,event.departure,event.revision,now,event.clockOutReason??null,event.autoClockOutMinute??0,event.id,event.workerId,event.workerName),
+   DB.prepare('INSERT INTO sync_events(id,device,digest,received_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM visits WHERE id=? AND worker=? AND device=? AND arrival=? AND (revision>? OR (revision=? AND departure IS ? AND clock_out_reason IS ?)) AND auto_clock_out_minute=?) AND EXISTS(SELECT 1 FROM workers WHERE id=? AND (name=? OR profile_revision>0)) ON CONFLICT(id) DO NOTHING').bind(event.id,device.id,hash,now,event.visitId,event.workerId,device.id,event.arrival,event.revision,event.revision,event.departure,event.clockOutReason??null,event.autoClockOutMinute??0,event.workerId,event.workerName),
+   DB.prepare("UPDATE visits SET auto_departure=? WHERE id=? AND device=? AND arrival=? AND auto_clock_out_minute=? AND (clock_out_reason='auto' OR departure>?)").bind(cutoffAfter(event.arrival,event.autoClockOutMinute??0),event.visitId,device.id,event.arrival,event.autoClockOutMinute??0,cutoffAfter(event.arrival,event.autoClockOutMinute??0)),
    DB.prepare('UPDATE devices SET last_seen=? WHERE id=?').bind(now,device.id),
   ]);
   const stored=await DB.prepare('SELECT device,digest FROM sync_events WHERE id=?').bind(event.id).first();
@@ -57,7 +58,17 @@ async function handle(req, config){
    DB.prepare('SELECT id,name,location,revoked,last_seen FROM devices ORDER BY created_at').all(),
    DB.prepare('SELECT action,at FROM audit ORDER BY at DESC LIMIT 100').all(),
   ]);
-  return json({workers:workers.results,visits:visits.results.map(attendanceView),devices:devices.results,audit:audit.results,limit:10000});
+  return json({workers:workers.results,visits:visits.results.map(attendanceView),devices:devices.results,audit:audit.results,policy:await readPolicy(DB),limit:10000});
+ }
+ if(path==='/api/admin/policy'&&req.method==='POST') {
+  const data=await body(req),minute=data.autoClockOutMinute;
+  if(!Number.isInteger(minute)||minute<0||minute>1439)return json({error:'Choose a valid daily clock-out time.'},400);
+  const time=String(Math.floor(minute/60)).padStart(2,'0')+':'+String(minute%60).padStart(2,'0');
+  await DB.batch([
+   DB.prepare('INSERT INTO attendance_policy(id,auto_clock_out_minute) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET auto_clock_out_minute=excluded.auto_clock_out_minute').bind(minute),
+   DB.prepare('INSERT INTO audit(id,actor,action,at) VALUES(?,?,?,?)').bind(crypto.randomUUID(),user,`Set daily auto clock-out to ${time} Africa/Accra for new clock-ins after kiosk sync`,new Date().toISOString()),
+  ]);
+  return json({ok:true,autoClockOutMinute:minute});
  }
  if(path==='/api/admin/workers/update'&&req.method==='POST') {
   const data=await body(req);

@@ -137,7 +137,7 @@ function uiCheck(expression){
 }
 test('automatic rows show missed-clock-out status, midnight date and no confirmed hours',()=>{
  const html=uiCheck('attendanceTable(state.visits)');
- assert.match(html,/Auto clock-out — missed clock-out/);assert.match(html,/midnight/);assert.match(html,/Needs review/);
+ assert.match(html,/Auto clock-out — missed clock-out/);assert.match(html,/automatic cutoff/);assert.match(html,/Needs review/);
  assert.equal(uiCheck('hours(state.visits[0])'),0);
  assert.match(uiCheck('charts(state.visits)'),/Auto clock-out/);
 });
@@ -145,4 +145,48 @@ test('automatic and completed attendance filters are distinct',()=>{
  assert.equal(uiCheck("statusFilter='auto';records().length"),1);
  assert.equal(uiCheck("statusFilter='closed';records().length"),0);
  assert.equal(uiCheck("statusFilter='open';records().length"),0);
+});
+
+const savePolicy=(config,minute,headers=adminHeaders)=>handleRequest(new Request(origin+'/api/admin/policy',{method:'POST',headers,body:JSON.stringify({autoClockOutMinute:minute})}),config);
+test('policy is admin-only, validated, audited and downloaded by an authorized kiosk',async()=>{
+ const {db,config}=await setup();
+ assert.equal((await savePolicy(config,1080,{'Content-Type':'application/json'})).status,403);
+ assert.equal((await savePolicy(config,1080,{...adminHeaders,Origin:'https://wrong.example'})).status,403);
+ for(const minute of [-1,1440,2.5,'18:00',null])assert.equal((await savePolicy(config,minute)).status,400);
+ assert.equal((await savePolicy(config,1080)).status,200);
+ const headers={'Content-Type':'application/json',Authorization:'Bearer '+'test-device-secret-'.repeat(4)};
+ const request=()=>handleRequest(new Request(origin+'/api/kiosk/policy',{method:'POST',headers,body:'{}'}),config);
+ assert.deepEqual(await (await request()).json(),{autoClockOutMinute:1080});
+ assert.match(db.prepare('SELECT action FROM audit').get().action,/18:00 Africa\/Accra/);
+ db.prepare('UPDATE devices SET revoked=1').run();assert.equal((await request()).status,401);db.close();
+});
+test('custom cutoff closes exactly on time and remains unchanged after a policy edit',async()=>{
+ const {db,config,send,event}=await setup();const day=Date.parse('2026-01-01T00:00:00Z'),cutoff=day+18*3600000;
+ const start={...event,arrival:day+8*3600000,autoClockOutMinute:1080};await send(start);
+ const state=async now=>{config.now=()=>now;return (await handleRequest(new Request(origin+'/api/admin/state',{headers:adminHeaders}),config)).json();};
+ assert.equal((await state(cutoff-1)).visits[0].departure,null);
+ await savePolicy(config,1200);
+ let view=(await state(cutoff)).visits[0];assert.equal(view.departure,cutoff);assert.equal(view.clock_out_reason,'auto');
+ const end={...start,id:crypto.randomUUID(),revision:2,departure:cutoff,clockOutReason:'auto'};
+ assert.equal((await send(end)).status,200);assert.equal((await send(end)).status,200);
+ assert.equal((await send({...end,id:crypto.randomUUID(),autoClockOutMinute:1200,departure:day+20*3600000})).status,409);
+ db.close();
+});
+test('offline cached policy and out-of-order events survive new site policy; late manual departure wins',async()=>{
+ const {db,config,send,event}=await setup();await savePolicy(config,1200);
+ const day=Date.parse('2026-01-01T00:00:00Z');const start={...event,arrival:day+8*3600000,autoClockOutMinute:1080};
+ const end={...start,id:crypto.randomUUID(),revision:2,departure:day+18*3600000,clockOutReason:'auto'};
+ assert.equal((await send(end)).status,200);assert.equal((await send(start)).status,200);
+ const second={...start,id:crypto.randomUUID(),visitId:crypto.randomUUID()};await send(second);
+ config.now=()=>day+19*3600000;await handleRequest(new Request(origin+'/api/admin/state',{headers:adminHeaders}),config);
+ assert.equal((await send({...second,id:crypto.randomUUID(),revision:2,departure:day+17*3600000})).status,200);
+ const rows=await (await handleRequest(new Request(origin+'/api/admin/state',{headers:adminHeaders}),config)).json();
+ assert.equal(rows.visits.find(v=>v.id===second.visitId).clock_out_reason,'manual');db.close();
+});
+test('cutoff at or after a clock-in belongs to the next day; invalid snapshot times rejected',async()=>{
+ const {cutoffAfter}=await import('../server/day-boundary.mjs');const day=Date.parse('2026-01-01T00:00:00Z');
+ assert.equal(cutoffAfter(day+18*3600000,1080),day+42*3600000);
+ assert.equal(cutoffAfter(day+19*3600000,1080),day+42*3600000);
+ const {db,send,event}=await setup();for(const minute of [-1,1440,1.5,'900'])assert.equal((await send({...event,autoClockOutMinute:minute})).status,400);
+ assert.equal((await send({...event,arrival:day+8*3600000,revision:2,departure:day+19*3600000,autoClockOutMinute:1080,clockOutReason:'auto'})).status,400);db.close();
 });

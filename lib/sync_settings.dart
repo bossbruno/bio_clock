@@ -93,6 +93,13 @@ class _SyncSettingsState extends State<SyncSettings> {
           Text('${status['device']} · ${status['location']}'),
           const SizedBox(height: 12),
         ],
+        Text(
+          'Daily auto clock-out: ${((status['autoClockOutMinute'] as int? ?? 0) ~/ 60).toString().padLeft(2, '0')}:${((status['autoClockOutMinute'] as int? ?? 0) % 60).toString().padLeft(2, '0')} Ghana time',
+        ),
+        const Text(
+          'Set on the admin website. Applies to new clock-ins; this tablet keeps the last synced setting offline.',
+        ),
+        const SizedBox(height: 12),
         Text('${status['pending'] ?? 0} updates waiting to upload'),
         const SizedBox(height: 12),
         Text(status['message'] as String? ?? 'Loading connection status…'),
