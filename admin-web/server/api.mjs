@@ -18,12 +18,24 @@ async function handle(req, config){
   const device=await DB.prepare('SELECT * FROM devices WHERE token_hash=? AND revoked=0').bind(await digest(token)).first();
   if(!device)return json({error:'Device is not registered or has been revoked.'},401);
   const data=await body(req);
-  if(path==='/api/kiosk/policy')return json(await readPolicy(DB));
+  if(path==='/api/kiosk/policy'){
+   const policy=await readPolicy(DB);
+   if(data.checkProfiles===true){
+    // Worker IDs are permanent and revisions only increase.
+    const row=await DB.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(profile_revision),0) AS version FROM workers').first();
+    policy.profileVersion=row.n+'-'+row.version;
+   }
+   return json(policy);
+  }
   if(path==='/api/kiosk/profiles') {
    if(!Array.isArray(data.ids)||data.ids.length>100||data.ids.some(id=>typeof id!=='string'||!id.trim()||id.length>100))return json({error:'Invalid worker IDs.'},400);
    const ids=[...new Set(data.ids.map(id=>id.trim().toUpperCase()))];
    const rows=ids.length?await DB.prepare(`SELECT id,name,department,location,profile_revision FROM workers WHERE id IN (${ids.map(()=>'?').join(',')})`).bind(...ids).all():{results:[]};
-   return json({workers:rows.results});
+   if(data.revisions===undefined)return json({workers:rows.results});
+   if(!Array.isArray(data.revisions)||data.revisions.length!==data.ids.length||
+      data.revisions.some(r=>!Number.isSafeInteger(r)||r< -1))return json({error:'Invalid profile revisions.'},400);
+   const known=new Map(data.ids.map((id,i)=>[id.trim().toUpperCase(),data.revisions[i]]));
+   return json({workers:rows.results.filter(w=>w.profile_revision>known.get(w.id))});
   }
   const event=data.type==='worker'?validateWorker(data):validateEvent(data);const hash=await digest(JSON.stringify(event));
   const previous=await DB.prepare('SELECT device,digest FROM sync_events WHERE id=?').bind(event.id).first();

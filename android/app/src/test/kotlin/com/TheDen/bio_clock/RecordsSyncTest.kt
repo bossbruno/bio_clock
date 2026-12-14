@@ -151,4 +151,45 @@ class RecordsSyncTest {
             assertEquals(0L, reopened.diagnostics()["visits"])
         } finally { reopened.close() }
     }
+
+    @Test fun idleChecksSkipNetworkAndPendingUploadsDoNotFetchProfiles() {
+        val db = Records(context)
+        enrol(db)
+        val prefs = context.getSharedPreferences("test-pass", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val pass = SyncPass(db,prefs)
+        val calls = mutableListOf<String>()
+        val post: (String,String) -> JSONObject = { path, body ->
+            calls.add(path.substringAfterLast('/'))
+            when (calls.last()) {
+                "policy" -> JSONObject().put("autoClockOutMinute", 900).put("profileVersion","1-0")
+                "profiles" -> {
+                    val known = JSONObject(body).getJSONArray("revisions").getInt(0)
+                    val rows = org.json.JSONArray()
+                    if (known < 0) rows.put(JSONObject("""{"id":"BC-001","name":"Test Worker","location":"HQ","department":"IT","profile_revision":0}"""))
+                    JSONObject().put("workers",rows)
+                }
+                else -> JSONObject().put("accepted",JSONObject(body).getString("id"))
+            }
+        }
+        pass.run(false,1000,post)
+        assertEquals(listOf("policy","profiles"),calls)
+        calls.clear()
+        repeat(15) { pass.run(false,1000L+it*60000L,post) }
+        assertTrue(calls.isEmpty())
+        db.record("BC-001",null)
+        try { pass.run(false,890000) { _,_ -> throw java.io.IOException() }; fail("Expected offline") }
+        catch (_: java.io.IOException) {}
+        assertEquals(1L,db.pendingCount())
+        pass.run(false,890001,post)
+        assertEquals(listOf("events"),calls)
+        assertEquals(0L,db.pendingCount())
+        calls.clear()
+        pass.run(false,901000,post)
+        assertEquals(listOf("policy"),calls)
+        calls.clear()
+        pass.run(true,901001,post)
+        assertEquals(listOf("policy","profiles"),calls)
+        db.close()
+    }
 }

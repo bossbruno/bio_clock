@@ -207,7 +207,7 @@ class _SyncSettingsState extends State<SyncSettings> {
         if (status['templateBytes'] != null) diagnostics(),
         const SizedBox(height: 16),
         const Text(
-          'Clock-in and clock-out are always saved on this phone first. Upload retries when the app opens, after confirmation, and every minute while the kiosk is open. Face images and face templates are never uploaded.',
+          'Clock-in and clock-out are always saved on this phone first. Saved updates upload after confirmation and retry on reconnect or every minute while open. The kiosk checks for website changes every 15 minutes. Use Sync now to check immediately. Face images and face templates are never uploaded.',
         ),
         const SizedBox(height: 12),
         const Text(

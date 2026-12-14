@@ -56,29 +56,42 @@ internal class AttendanceSync(private val context: Context, private val db: Reco
         return mapOf("connected" to (value!=null), "device" to value?.optString("name"), "location" to value?.optString("location"),
             "autoClockOutMinute" to db.autoClockOutMinute(), "lastSuccess" to prefs.getLong("lastSuccess",0), "pending" to db.pendingCount(), "running" to running.get(), "message" to prefs.getString("message", "Not connected to the admin website."))
     }
-    @Synchronized fun kick() {
-        if (!running.compareAndSet(false,true)) return
+    private var again = false
+    private var forceNext = false
+    private var closed = false
+
+    @Synchronized fun kick(force: Boolean = false) {
+        if (closed) return
+        if (!running.compareAndSet(false,true)) {
+            again = true
+            forceNext = forceNext || force
+            return
+        }
         executor.execute {
             try {
                 db.autoClockOut()
-                val value=config() ?: return@execute
-                val policy = request(value, "/api/kiosk/policy", "{}")
-                db.setAutoClockOutMinute(policy.getInt("autoClockOutMinute"))
-                for ((id,payload) in db.pendingSync()) {
-                    val response = request(value, "/api/kiosk/events", payload)
-                    check(response.optString("accepted")==id) { "Upload was not acknowledged. Updates remain queued." }
-                    db.acknowledgeSync(id)
+                if (!prefs.contains("encrypted")) return@execute
+                val network = context.getSystemService(android.net.ConnectivityManager::class.java)
+                if (!force && network?.activeNetwork == null) {
+                    prefs.edit().putString("message", "Offline. Saved updates will retry when connected.").apply()
+                    return@execute
                 }
-                for(ids in db.workerIds().chunked(100).ifEmpty { listOf(emptyList<String>()) }) {
-                    val response=request(value,"/api/kiosk/profiles",JSONObject().put("ids",org.json.JSONArray(ids)).toString())
-                    db.applyWorkerProfiles(response.getJSONArray("workers"))
-                }
-                prefs.edit().putLong("lastSuccess",System.currentTimeMillis()).apply()
-                prefs.edit().putString("message", if(db.pendingCount()==0L) "Up to date. Uploads complete and worker details refreshed." else "More updates are queued; syncing will continue.").apply()
+                val credentials by lazy { checkNotNull(config()) }
+                SyncPass(db, prefs).run(force) { path, body -> request(credentials, path, body) }
             } catch (e: Exception) {
                 val safe = if(e is IllegalStateException) e.message else "Could not connect. Attendance is saved and will retry while the app is open."
                 prefs.edit().putString("message",safe).apply()
-            } finally { running.set(false) }
+            } finally {
+                synchronized(this) {
+                    running.set(false)
+                    if (again) {
+                        val full = forceNext
+                        again = false
+                        forceNext = false
+                        kick(full)
+                    }
+                }
+            }
         }
     }
     private fun request(value: JSONObject, path: String, payload: String): JSONObject {
@@ -99,5 +112,5 @@ internal class AttendanceSync(private val context: Context, private val db: Reco
             return JSONObject(connection.inputStream.bufferedReader().use {it.readText()})
         } finally {connection.disconnect()}
     }
-    fun close(){executor.execute { db.close() };executor.shutdown()}
+    @Synchronized fun close(){closed = true; executor.execute { db.close() };executor.shutdown()}
 }
