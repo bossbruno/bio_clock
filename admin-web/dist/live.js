@@ -22,7 +22,20 @@ function liveDecorate(){
  }
  if(page==='overview')$('main .subtitle').textContent='Confirmed attendance uploaded from your BioClock kiosks. Face templates remain on each device.';
 }
-async function loadLive(){try{const data=await liveAPI('state');state={version:1,workers:data.workers.map(w=>({...w,department:w.department,location:w.location,active:true})),visits:data.visits.map(v=>({...v,id:v.id,worker:v.worker,arrival:new Date(v.arrival).toISOString(),departure:v.departure?new Date(v.departure).toISOString():null,clockOutReason:v.clock_out_reason,location:v.location,device:v.device_name})),devices:data.devices.map(d=>({id:d.id,name:d.name,location:d.location,revoked:!!d.revoked,lastSeen:d.last_seen})),locations:[...new Set([...data.devices.map(d=>d.location),...data.workers.map(w=>w.location).filter(Boolean)])],audit:data.audit,policy:data.policy};liveLoaded=true;render();}catch(e){const span=document.querySelector('.demo span');if(span)span.textContent='Could not refresh live data: '+e.message;toast(e.message);}}
+let refreshGeneration=0,refreshPending=false;
+async function loadLive(){
+ const generation=++refreshGeneration;
+ refreshPending=true;
+ try{
+  const data=await liveAPI('state');
+  while(data.nextCursor!=null){
+   if(generation!==refreshGeneration)return;
+   const page=await liveAPI('visits?before='+encodeURIComponent(data.nextCursor));
+   data.visits.push(...page.visits);
+   data.nextCursor=page.nextCursor;
+  }
+  if(generation!==refreshGeneration)return;
+  state={version:1,workers:data.workers.map(w=>({...w,department:w.department,location:w.location,active:true})),visits:data.visits.map(v=>({...v,id:v.id,worker:v.worker,arrival:new Date(v.arrival).toISOString(),departure:v.departure?new Date(v.departure).toISOString():null,clockOutReason:v.clock_out_reason,location:v.location,device:v.device_name})),devices:data.devices.map(d=>({id:d.id,name:d.name,location:d.location,revoked:!!d.revoked,lastSeen:d.last_seen})),locations:[...new Set([...data.devices.map(d=>d.location),...data.workers.map(w=>w.location).filter(Boolean)])],audit:data.audit,policy:data.policy};liveLoaded=true;render();}catch(e){if(generation!==refreshGeneration)return;const span=document.querySelector('.demo span');if(span)span.textContent='Could not refresh live data: '+e.message;toast(e.message);}finally{if(generation===refreshGeneration)refreshPending=false;}}
 function pairingDialog(){const dialog=document.createElement('dialog');dialog.innerHTML='<form><div class="dialog-head"><h2>Register a kiosk</h2><button type="button" class="icon-button" aria-label="Close">×</button></div><div id="pairFields"><p>Use a distinct name for each shared phone or tablet.</p><label>Device name<input name="name" required maxlength="100" placeholder="Reception tablet"></label><label>Location<input name="location" required maxlength="100" value="Main office"></label></div><p class="pairError" role="alert"></p><div class="dialog-actions"><button class="primary" type="submit">Create connection code</button></div></form>';document.body.append(dialog);dialog.querySelector('.icon-button').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();dialog.querySelector('form').onsubmit=async e=>{e.preventDefault();const button=dialog.querySelector('button[type=submit]');button.disabled=true;try{const form=new FormData(e.target),data=await liveAPI('devices',{name:form.get('name'),location:form.get('location')});const fields=dialog.querySelector('#pairFields');fields.innerHTML='<p><strong>Copy this private code now.</strong> It is shown only once. In the Android app, tap the cloud icon → Admin connection → paste the code → Connect kiosk.</p><label>Private connection code<textarea readonly rows="6" spellcheck="false"></textarea></label><p>Keep this code off screenshots and messages. It permits this kiosk to upload attendance. Close this dialog after pairing.</p><button type="button" id="copyPair">Copy code</button>';fields.querySelector('textarea').value=data.bundle;fields.querySelector('#copyPair').onclick=async()=>{try{await navigator.clipboard.writeText(data.bundle);toast('Connection code copied.');}catch{fields.querySelector('textarea').select();toast('Select and copy the code manually.');}};dialog.querySelector('.dialog-actions').remove();await loadLive();}catch(err){dialog.querySelector('.pairError').textContent=err.message;button.disabled=false;}};dialog.showModal();}
 function editAdminWorker(id){
  const w=state.workers.find(w=>w.id===id);if(!w)return;
@@ -45,7 +58,7 @@ if(LIVE){
  document.querySelector('.account small').textContent='Private admin workspace';
  document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.adminEditWorker)editAdminWorker(b.dataset.adminEditWorker);if('attendancePolicy'in b.dataset)editAttendancePolicy();if('registerKiosk'in b.dataset)pairingDialog();if(b.dataset.revoke){openModal('Revoke kiosk access','<p>This stops future uploads from the device. Received attendance stays in the database. Continue?</p>',()=>{liveAPI('devices/revoke',{id:b.dataset.revoke}).then(loadLive).catch(err=>toast(err.message));});}});
  render();loadLive();
- setInterval(()=>{if(!document.hidden&&!document.querySelector("dialog[open]"))loadLive();},60000);
+ setInterval(()=>{if(!refreshPending&&!document.hidden&&!document.querySelector("dialog[open]"))loadLive();},60000);
  document.addEventListener("visibilitychange",()=>{if(!document.hidden)loadLive();});
 }
 
