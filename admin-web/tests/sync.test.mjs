@@ -228,3 +228,25 @@ test('idle kiosk checks versions and receives only changed profiles',async()=>{
  assert.deepEqual((await post('profiles',{ids:['bc-001'],revisions:[1]})).workers,[]);
  db.close();
 });
+
+test('reports can traverse more than 10,000 visits without duplicates or gaps',async()=>{
+ const {db,config,send,event}=await setup();
+ try{
+  await send(event);
+  db.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<10000)
+   INSERT INTO visits(id,worker,device,arrival,departure,revision,received_at)
+   SELECT 'report-'||n,'BC-001','device-1',?,?,2,'now' FROM seq`).run(event.arrival,event.arrival+1);
+  const get=async path=>(await handleRequest(new Request(origin+'/api/admin/'+path,{headers:adminHeaders}),config)).json();
+  let page=await get('state');
+  const ids=[];
+  for(;;){
+   assert.ok(page.visits.length<=500);
+   ids.push(...page.visits.map(v=>v.id));
+   if(page.nextCursor===null)break;
+   page=await get('visits?before='+page.nextCursor);
+  }
+  assert.equal(ids.length,10001);
+  assert.equal(new Set(ids).size,10001);
+  assert.equal(ids.at(-1),event.visitId);
+ }finally{db.close();}
+});
