@@ -190,3 +190,28 @@ test('cutoff at or after a clock-in belongs to the next day; invalid snapshot ti
  const {db,send,event}=await setup();for(const minute of [-1,1440,1.5,'900'])assert.equal((await send({...event,autoClockOutMinute:minute})).status,400);
  assert.equal((await send({...event,arrival:day+8*3600000,revision:2,departure:day+19*3600000,autoClockOutMinute:1080,clockOutReason:'auto'})).status,400);db.close();
 });
+
+test('only admins can correct a closed visit, with history and protection against stale edits and late sync',async()=>{
+ const {db,config,send,event}=await setup();
+ const day=Date.parse('2026-01-01T00:00Z');
+ event.arrival=day+8*3600000;
+ await send(event);
+ const edit={id:event.visitId,revision:1,previous:null,arrival:event.arrival,departure:day+17*3600000,reason:'Confirmed departure'};
+ const submit=(data,headers=adminHeaders)=>handleRequest(new Request(origin+'/api/admin/attendance/correct',{method:'POST',headers,body:JSON.stringify(data)}),config);
+ assert.equal((await submit(edit,{})).status,403);
+ assert.equal((await submit(edit,{...adminHeaders,Origin:'https://other.example'})).status,403);
+ assert.equal((await submit(edit)).status,409);
+ await readState(config);
+ for(const bad of [{reason:' '},{departure:event.arrival},{departure:Date.now()+60000}])assert.equal((await submit({...edit,...bad})).status,400);
+ assert.equal((await submit(edit)).status,200);
+ assert.equal((await submit(edit)).status,409);
+ const v=(await readState(config)).visits[0];
+ assert.equal(v.originalReason,'auto');assert.equal(v.originalDeparture,day+86400000);assert.equal(v.clock_out_reason,'corrected');
+ assert.equal((await send({...event,id:crypto.randomUUID(),revision:2,departure:day+16*3600000})).status,200);
+ const next=(await readState(config)).visits[0];
+ assert.equal(next.departure,edit.departure);assert.equal(next.originalDeparture,day+16*3600000);
+ assert.equal((await submit({...edit,previous:v.correction.id,revision:2,arrival:event.arrival+60000})).status,200);
+ assert.equal(db.prepare('SELECT count(*) n FROM audit').get().n,2);
+ assert.match(db.prepare('SELECT action FROM audit ORDER BY rowid LIMIT 1').get().action,/Confirmed departure/);
+ db.close();
+});

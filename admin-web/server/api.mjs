@@ -2,6 +2,13 @@ import { cutoffAfter, readPolicy, closeOverdueVisits, attendanceView } from './d
 import { validateEvent, validateWorker, digest } from './validation.mjs';
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
 async function body(req){if(!req.headers.get('content-type')?.includes('application/json'))throw Error('JSON required.');const text=await req.text();if(text.length>12000)throw Error('Request too large.');return JSON.parse(text);}
+function reviewedVisit(row){
+ const original=attendanceView(row);
+ if(!row.correction)return original;
+ const c=JSON.parse(row.correction);
+ return {...original,originalArrival:original.arrival,originalDeparture:original.departure,originalReason:original.clock_out_reason,
+  arrival:c.arrival,departure:c.departure,clock_out_reason:'corrected',correction:c};
+}
 async function handle(req, config){
  const {DB,ADMIN_EMAIL,KIOSK_GATEWAY_TOKEN}=config;const url=new URL(req.url),path=url.pathname;
  if(!DB)return json({error:'Database unavailable.'},503);
@@ -58,7 +65,29 @@ async function handle(req, config){
    DB.prepare('SELECT id,name,location,revoked,last_seen FROM devices ORDER BY created_at').all(),
    DB.prepare('SELECT action,at FROM audit ORDER BY at DESC LIMIT 100').all(),
   ]);
-  return json({workers:workers.results,visits:visits.results.map(attendanceView),devices:devices.results,audit:audit.results,policy:await readPolicy(DB),limit:10000});
+  return json({workers:workers.results,visits:visits.results.map(reviewedVisit),devices:devices.results,audit:audit.results,policy:await readPolicy(DB),limit:10000});
+ }
+ if(path==='/api/admin/attendance/correct'&&req.method==='POST'){
+  const {id,arrival,departure,reason,revision,previous}=await body(req);
+  const now=config.now?.()??Date.now();
+  if(typeof id!=='string'||typeof reason!=='string'||!reason.trim()||reason.length>500||
+    !Number.isSafeInteger(arrival)||!Number.isSafeInteger(departure)||arrival<946684800000||departure<=arrival||departure>now)
+   return json({error:'Enter a reason and valid times. Clock-out must follow clock-in and cannot be in the future.'},400);
+  const row=await DB.prepare('SELECT * FROM visits WHERE id=?').bind(id).first();
+  if(!row)return json({error:'Visit not found.'},404);
+  const old=reviewedVisit(row);
+  if(!old.departure)return json({error:'This visit is still open.'},409);
+  if(revision!==row.revision||previous!==(old.correction?.id??null))return json({error:'Record changed. Refresh and review again.'},409);
+  if(arrival===old.arrival&&departure===old.departure)return json({error:'Change at least one time.'},400);
+  const at=new Date(now).toISOString(),key=crypto.randomUUID();
+  const saved=JSON.stringify({id:key,arrival,departure,reason:reason.trim(),actor:email,at});
+  const stamp=t=>new Date(t).toISOString().replace('T',' ').slice(0,19);
+  const action=email+' corrected '+row.worker+' ('+id+'): '+old.clock_out_reason+' '+stamp(old.arrival)+' – '+stamp(old.departure)+' → '+stamp(arrival)+' – '+stamp(departure)+' Ghana time. Reason: '+reason.trim();
+  await DB.batch([
+   DB.prepare('UPDATE visits SET correction=? WHERE id=? AND revision=? AND correction IS ?').bind(saved,id,revision,row.correction),
+   DB.prepare('INSERT INTO audit(id,actor,action,at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM visits WHERE id=? AND correction=?)').bind(key,user,action,at,id,saved)
+  ]);
+  return await DB.prepare('SELECT id FROM audit WHERE id=?').bind(key).first()?json({ok:true}):json({error:'Record changed. Refresh and review again.'},409);
  }
  if(path==='/api/admin/policy'&&req.method==='POST') {
   const data=await body(req),minute=data.autoClockOutMinute;

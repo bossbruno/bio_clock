@@ -36,6 +36,13 @@
       "when": 1797226678824,
       "tag": "0004_medical_enchantress",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797249331091,
+      "tag": "0005_mute_professor_monster",
+      "breakpoints": true
     }
   ]
 }
