@@ -70,6 +70,7 @@ class RecordsSyncTest {
         SQLiteDatabase.openOrCreateDatabase(file,null).use { old ->
             old.execSQL("CREATE TABLE staff(id TEXT PRIMARY KEY COLLATE NOCASE,name TEXT NOT NULL,department TEXT NOT NULL DEFAULT '',location TEXT NOT NULL DEFAULT '')")
             old.execSQL("INSERT INTO staff VALUES('BC-001','Test Worker','Finance','HQ')")
+            old.execSQL("CREATE TABLE visits(seq INTEGER PRIMARY KEY, staff TEXT, arrival INTEGER, departure INTEGER, remote_id TEXT)")
             old.version=3
         }
         val db=Records(context)
@@ -83,6 +84,7 @@ class RecordsSyncTest {
             old.execSQL("CREATE TABLE sync_outbox(id TEXT PRIMARY KEY,payload TEXT NOT NULL)")
             old.execSQL("INSERT INTO staff VALUES('BC-001','Test Worker')")
             old.execSQL("INSERT INTO sync_outbox VALUES('pending-id','original-payload')")
+            old.execSQL("CREATE TABLE visits(seq INTEGER PRIMARY KEY, staff TEXT, arrival INTEGER, departure INTEGER, remote_id TEXT)")
             old.version=2
         }
         val db=Records(context)
@@ -117,7 +119,7 @@ class RecordsSyncTest {
         db.applyWorkerProfiles(org.json.JSONArray().put(profile))
         assertEquals("Updated Name",db.workers().single()["name"])
         assertEquals(0L,db.pendingCount())
-        db.record("BC-001",1L)
+        try { db.record("BC-001",1L); fail("Old visit should auto-close before confirmation") } catch (_: IllegalArgumentException) {}
         assertEquals(2,JSONObject(db.pendingSync().single().second).getInt("revision"));db.close()
     }
 }

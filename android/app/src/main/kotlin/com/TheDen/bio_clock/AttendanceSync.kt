@@ -60,6 +60,7 @@ internal class AttendanceSync(private val context: Context, private val db: Reco
         if (!running.compareAndSet(false,true)) return
         executor.execute {
             try {
+                db.autoClockOut()
                 val value=config() ?: return@execute
                 for ((id,payload) in db.pendingSync()) {
                     val response = request(value, "/api/kiosk/events", payload)

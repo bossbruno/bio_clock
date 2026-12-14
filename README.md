@@ -46,3 +46,13 @@ Android stores a random-salted PBKDF2 password verifier in app-private storage (
 4. Enrol a worker, then confirm the app returns to Clock and Enrol requests login again.
 5. Clock in/out without admin credentials. Reconnect and verify the worker and attendance on the website.
 6. Check Clock, Done/lock, app backgrounding and five-minute expiry lock admin access. Verify ordinary capture/cancel and tablet rotation still work.
+
+## Midnight auto clock-out
+
+Open visits close at the first midnight after clock-in in Africa/Accra time. The tablet checks on foreground sync (including unpaired/offline kiosks) and before recognition or recording, so reopening after several days still uses the original midnight and offers a fresh clock-in. A confirmation left open across midnight is rejected with “Attendance changed. Scan again.” rather than silently changing its action. SQLite v5 preserves existing data and queues each automatic closure once.
+
+The website also applies the same cutoff to uploaded open visits on refresh, even while a kiosk is offline. It stores the cutoff separately from uploaded times so a delayed, genuine pre-midnight clock-out supersedes it. The dashboard refreshes every minute while visible. There is no exact-alarm/background service: if closed or powered off, processing catches up on next use; the effective departure remains midnight. Visits never uploaded cannot appear on the website until sync.
+
+Automatic rows show **Auto clock-out — missed clock-out**, include the midnight date, and have an Auto clock-out filter. CSV exports retain the reason; summary exports count automatic closures. Open and automatic visits are excluded from confirmed recorded-hour totals pending review. The current policy is the same for every location and closes overnight shifts too; per-location timezones and shift exceptions are not configured.
+
+Test with a test worker: clock in before midnight Ghana time, leave the visit open, and scan the following morning. Expect Clock in, one previous visit ending at 00:00 with the automatic label, and a new visit only after confirmation. Also test with the app closed/offline overnight, then reopen and sync; a normal pre-midnight clock-out must remain Completed. Avoid changing the date on a production kiosk to simulate this.

@@ -1,3 +1,4 @@
+import { midnightAfter, closeOverdueVisits, attendanceView } from './day-boundary.mjs';
 import { validateEvent, validateWorker, digest } from './validation.mjs';
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
 async function body(req){if(!req.headers.get('content-type')?.includes('application/json'))throw Error('JSON required.');const text=await req.text();if(text.length>12000)throw Error('Request too large.');return JSON.parse(text);}
@@ -30,14 +31,15 @@ async function handle(req, config){
    return stored&&stored.device===device.id&&stored.digest===hash?json({accepted:event.id}):json({error:'Worker details conflict. Use the same details on every kiosk.'},409);
   }
   const visit=await DB.prepare('SELECT * FROM visits WHERE id=?').bind(event.visitId).first();
-  if(visit&&(visit.device!==device.id||visit.worker!==event.workerId||visit.arrival!==event.arrival||(visit.revision===event.revision&&visit.departure!==event.departure)))return json({error:'Visit conflict; contact the administrator.'},409);
+  if(visit&&(visit.device!==device.id||visit.worker!==event.workerId||visit.arrival!==event.arrival||(visit.revision===event.revision&&(visit.departure!==event.departure||(visit.clock_out_reason??null)!==(event.clockOutReason??null)))))return json({error:'Visit conflict; contact the administrator.'},409);
   const worker=await DB.prepare('SELECT name,profile_revision FROM workers WHERE id=?').bind(event.workerId).first();
   if(worker&&worker.profile_revision===0&&worker.name!==event.workerName)return json({error:'Worker ID is registered to a different name. Resolve it before retrying.'},409);
   const now=new Date().toISOString();
   await DB.batch([
    DB.prepare('INSERT INTO workers(id,name,created_at) SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM sync_events WHERE id=?) ON CONFLICT(id) DO NOTHING').bind(event.workerId,event.workerName,now,event.id),
-   DB.prepare('INSERT INTO visits(id,worker,device,arrival,departure,revision,received_at) SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sync_events WHERE id=?) AND EXISTS(SELECT 1 FROM workers WHERE id=? AND (name=? OR profile_revision>0)) ON CONFLICT(id) DO UPDATE SET departure=excluded.departure,revision=excluded.revision,received_at=excluded.received_at WHERE excluded.revision>visits.revision AND excluded.device=visits.device AND excluded.worker=visits.worker AND excluded.arrival=visits.arrival').bind(event.visitId,event.workerId,device.id,event.arrival,event.departure,event.revision,now,event.id,event.workerId,event.workerName),
-   DB.prepare('INSERT INTO sync_events(id,device,digest,received_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM visits WHERE id=? AND worker=? AND device=? AND arrival=? AND (revision>? OR (revision=? AND departure IS ?))) AND EXISTS(SELECT 1 FROM workers WHERE id=? AND (name=? OR profile_revision>0)) ON CONFLICT(id) DO NOTHING').bind(event.id,device.id,hash,now,event.visitId,event.workerId,device.id,event.arrival,event.revision,event.revision,event.departure,event.workerId,event.workerName),
+   DB.prepare('INSERT INTO visits(id,worker,device,arrival,departure,revision,received_at,clock_out_reason) SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sync_events WHERE id=?) AND EXISTS(SELECT 1 FROM workers WHERE id=? AND (name=? OR profile_revision>0)) ON CONFLICT(id) DO UPDATE SET departure=excluded.departure,revision=excluded.revision,received_at=excluded.received_at,clock_out_reason=excluded.clock_out_reason WHERE excluded.revision>visits.revision AND excluded.device=visits.device AND excluded.worker=visits.worker AND excluded.arrival=visits.arrival').bind(event.visitId,event.workerId,device.id,event.arrival,event.departure,event.revision,now,event.clockOutReason??null,event.id,event.workerId,event.workerName),
+   DB.prepare('INSERT INTO sync_events(id,device,digest,received_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM visits WHERE id=? AND worker=? AND device=? AND arrival=? AND (revision>? OR (revision=? AND departure IS ? AND clock_out_reason IS ?))) AND EXISTS(SELECT 1 FROM workers WHERE id=? AND (name=? OR profile_revision>0)) ON CONFLICT(id) DO NOTHING').bind(event.id,device.id,hash,now,event.visitId,event.workerId,device.id,event.arrival,event.revision,event.revision,event.departure,event.clockOutReason??null,event.workerId,event.workerName),
+   DB.prepare("UPDATE visits SET auto_departure=? WHERE id=? AND device=? AND arrival=? AND (clock_out_reason='auto' OR departure>?)").bind(midnightAfter(event.arrival),event.visitId,device.id,event.arrival,midnightAfter(event.arrival)),
    DB.prepare('UPDATE devices SET last_seen=? WHERE id=?').bind(now,device.id),
   ]);
   const stored=await DB.prepare('SELECT device,digest FROM sync_events WHERE id=?').bind(event.id).first();
@@ -48,13 +50,14 @@ async function handle(req, config){
  if(!user||!email||!ADMIN_EMAIL||email.toLowerCase()!==ADMIN_EMAIL.toLowerCase())return json({error:'Administrator sign-in required.'},403);
  if(req.method!=='GET'&&req.headers.get('origin')!==url.origin)return json({error:'Same-origin request required.'},403);
  if(path==='/api/admin/state'&&req.method==='GET'){
+  await closeOverdueVisits(DB, config.now?.() ?? Date.now());
   const [workers,visits,devices,audit]=await Promise.all([
    DB.prepare('SELECT id,name,department,location,profile_revision FROM workers ORDER BY name').all(),
    DB.prepare('SELECT v.*,d.name AS device_name,d.location FROM visits v JOIN devices d ON d.id=v.device ORDER BY arrival DESC LIMIT 10000').all(),
    DB.prepare('SELECT id,name,location,revoked,last_seen FROM devices ORDER BY created_at').all(),
    DB.prepare('SELECT action,at FROM audit ORDER BY at DESC LIMIT 100').all(),
   ]);
-  return json({workers:workers.results,visits:visits.results,devices:devices.results,audit:audit.results,limit:10000});
+  return json({workers:workers.results,visits:visits.results.map(attendanceView),devices:devices.results,audit:audit.results,limit:10000});
  }
  if(path==='/api/admin/workers/update'&&req.method==='POST') {
   const data=await body(req);
