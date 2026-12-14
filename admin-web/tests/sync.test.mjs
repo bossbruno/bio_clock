@@ -215,3 +215,16 @@ test('only admins can correct a closed visit, with history and protection agains
  assert.match(db.prepare('SELECT action FROM audit ORDER BY rowid LIMIT 1').get().action,/Confirmed departure/);
  db.close();
 });
+
+test('idle kiosk checks versions and receives only changed profiles',async()=>{
+ const {db,config,send,event}=await setup();
+ const post=async(path,data)=>(await handleRequest(new Request(origin+'/api/kiosk/'+path,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+'test-device-secret-'.repeat(4)},body:JSON.stringify(data)}),config)).json();
+ await send(event);
+ const before=await post('policy',{checkProfiles:true});
+ assert.deepEqual((await post('profiles',{ids:['bc-001'],revisions:[0]})).workers,[]);
+ await edit(config,{id:'BC-001',name:'Changed',department:'IT',location:'HQ',reason:'Transfer',revision:0});
+ assert.notEqual((await post('policy',{checkProfiles:true})).profileVersion,before.profileVersion);
+ assert.equal((await post('profiles',{ids:['bc-001'],revisions:[0]})).workers[0].name,'Changed');
+ assert.deepEqual((await post('profiles',{ids:['bc-001'],revisions:[1]})).workers,[]);
+ db.close();
+});

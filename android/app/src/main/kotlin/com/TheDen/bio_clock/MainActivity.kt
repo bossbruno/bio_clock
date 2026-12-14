@@ -15,8 +15,33 @@ class MainActivity : FlutterActivity() {
     private val retrySync = object : Runnable {
         override fun run() { sync.kick(); handler.postDelayed(this, 60000) }
     }
-    override fun onResume() { super.onResume(); handler.post(retrySync) }
-    override fun onPause() { handler.removeCallbacks(retrySync); super.onPause() }
+    private val network by lazy { getSystemService(android.net.ConnectivityManager::class.java)!! }
+    private val connectivity = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(n: android.net.Network, caps: android.net.NetworkCapabilities) {
+            val validated = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            handler.post {
+                if (watching && network.activeNetwork == n) {
+                    if (offline && validated) sync.kick()
+                    offline = !validated
+                }
+            }
+        }
+        override fun onLost(n: android.net.Network) { handler.post { offline = true } }
+    }
+    private var watching = false
+    private var offline = true
+    override fun onResume() {
+        super.onResume()
+        offline = network.getNetworkCapabilities(network.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) != true
+        watching = runCatching { network.registerDefaultNetworkCallback(connectivity) }.isSuccess
+        handler.post(retrySync)
+    }
+    override fun onPause() {
+        handler.removeCallbacks(retrySync)
+        if (watching) network.unregisterNetworkCallback(connectivity)
+        watching = false
+        super.onPause()
+    }
     private val worker = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -42,8 +67,8 @@ class MainActivity : FlutterActivity() {
                         "adminLogin" -> {admin.login(call.argument<String>("username") ?: "",call.argument<String>("password") ?: "");null}
                         "adminLock" -> {KioskAdmin.lock();null}
                         "syncStatus" -> sync.status() + db.diagnostics()
-                        "configureSync" -> { sync.configure(call.argument<String>("bundle") ?: ""); sync.kick(); null }
-                        "syncNow" -> { sync.kick(); null }
+                        "configureSync" -> { sync.configure(call.argument<String>("bundle") ?: ""); sync.kick(force = true); null }
+                        "syncNow" -> { sync.kick(force = true); null }
                         "workers" -> db.workers()
                         "history" -> db.history()
                         "recognise" -> db.recognise(vector(call.argument<Any>("sample")))

@@ -139,7 +139,10 @@ internal class Records(ctx: Context, private val clock: () -> Long = System::cur
     fun workers(): List<Map<String, Any?>> = readableDatabase.rawQuery(
         "SELECT s.id,s.name,s.department,s.location,EXISTS(SELECT 1 FROM visits v WHERE v.staff=s.id AND v.departure IS NULL) FROM staff s ORDER BY s.name COLLATE NOCASE",null
     ).use { c -> buildList { while(c.moveToNext()) add(mapOf("id" to c.getString(0),"name" to c.getString(1),"department" to c.getString(2),"location" to c.getString(3),"clockedIn" to (c.getInt(4)==1))) } }
-    fun workerIds(): List<String> = readableDatabase.rawQuery("SELECT id FROM staff",null).use { c -> buildList {while(c.moveToNext())add(c.getString(0))} }
+    fun profileVersions(): List<Pair<String, Long>> = readableDatabase.rawQuery(
+        "SELECT id,profile_revision FROM staff",null
+    ).use { c -> buildList { while(c.moveToNext()) add(c.getString(0) to c.getLong(1)) } }
+
     fun applyWorkerProfiles(profiles: org.json.JSONArray) {
         val db=writableDatabase
         db.beginTransaction()
