@@ -60,3 +60,14 @@ Test with a test worker: clock in before midnight Ghana time, leave the visit op
 Automatic sync retries every 60 seconds while the main kiosk screen is resumed, on app resume, and after enrolment/confirmed attendance. It retries real requests rather than relying on Wi-Fi status. No background upload is promised while the app is closed. The admin connection screen shows the cached daily cutoff. Test reconnection by saving attendance offline, restoring connectivity with the app open, and waiting up to a minute (plus request time) for the queue to clear.
 
 To test a custom cutoff without waiting overnight: save a Ghana time a few minutes ahead on the website, sync the updated tablet and check the displayed time, then clock in a test worker. Leave it open across that time; rescan and expect Clock in, then sync and verify the automatic label. A setting changed after clock-in must not alter that existing visit. Restore the normal cutoff afterwards.
+
+### Recognition performance
+
+Open Admin connection after signing in on the kiosk. Performance & storage reports raw template bytes (excluding SQLite overhead), visit count and separate stage timings. Capture timings include enrolment. Match timings exclude camera startup, JPEG decoding, cache loading and attendance queries. Each worker retains all three samples. A committed enrolment updates the in-memory index immediately. Future template edits or deletions must also refresh this index.
+
+To benchmark without using real faces, run from the repository root with a Kotlin compiler and JDK installed:
+
+    kotlinc android/app/src/main/kotlin/com/TheDen/bio_clock/FaceIndex.kt tool/FaceBenchmark.kt -include-runtime -d /tmp/bioclock-benchmark.jar
+    java -jar /tmp/bioclock-benchmark.jar
+
+The synthetic benchmark checks both distinct worker scores against full sorting, then reports warm search times. It does not measure biometric accuracy or Android camera latency.

@@ -21,6 +21,9 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        worker.execute { runCatching { db.warmCache() }.onFailure {
+            PilotDiagnostics.event(applicationContext, "storage", "cache_load_failed")
+        } }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "bioclock/attendance").setMethodCallHandler { call, result ->
             if (call.method == "capture") {
                 if (pending != null) result.error("busy", "Capture already open.", null)
@@ -38,7 +41,7 @@ class MainActivity : FlutterActivity() {
                         "adminSetup" -> {admin.setup(call.argument<String>("username") ?: "",call.argument<String>("password") ?: "");null}
                         "adminLogin" -> {admin.login(call.argument<String>("username") ?: "",call.argument<String>("password") ?: "");null}
                         "adminLock" -> {KioskAdmin.lock();null}
-                        "syncStatus" -> sync.status()
+                        "syncStatus" -> sync.status() + db.diagnostics()
                         "configureSync" -> { sync.configure(call.argument<String>("bundle") ?: ""); sync.kick(); null }
                         "syncNow" -> { sync.kick(); null }
                         "workers" -> db.workers()

@@ -76,6 +76,64 @@ class _SyncSettingsState extends State<SyncSettings> {
     super.dispose();
   }
 
+  String timing(String key) {
+    final value = status[key] as num?;
+    return value == null
+        ? 'No measurement yet'
+        : '${value.toStringAsFixed(2)} ms';
+  }
+
+  Widget diagnostics() {
+    final bytes = status['templateBytes'] as int;
+    final values = {
+      'Enrolled workers': "${status['employees']}",
+      'Cached facial templates': "${status['templates']}",
+      'Raw template storage': bytes < 1048576
+          ? '${(bytes / 1024).toStringAsFixed(1)} KiB'
+          : '${(bytes / 1048576).toStringAsFixed(2)} MiB',
+      'Attendance records': "${status['visits']}",
+      'Cache load': timing('loadMs'),
+      'Face detection': timing('detectMs'),
+      'Feature extraction': timing('featureMs'),
+      'Template matching': timing('matchMs'),
+    };
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Performance & storage',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 12),
+            for (final entry in values.entries)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: Row(
+                  children: [
+                    Expanded(child: Text(entry.key)),
+                    Flexible(
+                      child: Text(
+                        entry.value,
+                        textAlign: TextAlign.end,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            const Divider(),
+            const Text(
+              'Detection and extraction show the last successful capture. Matching shows the last attendance search. Timings reset when the app restarts.',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Admin connection')),
@@ -146,6 +204,8 @@ class _SyncSettingsState extends State<SyncSettings> {
             child: const Text('Sync now'),
           ),
         const SizedBox(height: 24),
+        if (status['templateBytes'] != null) diagnostics(),
+        const SizedBox(height: 16),
         const Text(
           'Clock-in and clock-out are always saved on this phone first. Upload retries when the app opens, after confirmation, and every minute while the kiosk is open. Face images and face templates are never uploaded.',
         ),
