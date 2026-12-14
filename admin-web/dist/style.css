@@ -8,3 +8,5 @@
 .profile-fields{display:grid;gap:16px;margin-top:20px}.profile-fields label{display:grid;gap:8px}.profile-fields input,.profile-fields textarea{font:inherit;padding:12px;border:1px solid var(--border);border-radius:8px;width:100%}
 
 .auto-note{display:block;font-size:.8rem;color:#78541a;margin-top:.25rem}
+
+.metric strong.duration-value{font-size:clamp(20px,2vw,28px);line-height:1.35;letter-spacing:-.4px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}

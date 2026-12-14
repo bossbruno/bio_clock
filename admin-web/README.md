@@ -52,3 +52,5 @@ The visible dashboard refreshes each minute and renders the effective departure 
 
 ### Configurable daily cutoff
 The signed-in administrator can set a Ghana-time cutoff under Locations & devices. `POST /api/admin/policy` validates minute-of-day and writes an audit entry. Authenticated kiosks fetch `/api/kiosk/policy` on sync. Each new visit includes its cached `autoClockOutMinute` (omitted for legacy/default midnight), so offline arrivals and delayed events retain the policy used on-device. Existing visits are not rewritten by later setting changes. Migration 0004 adds the policy table and per-visit snapshot; legacy event digests remain stable. Updated Android apps are required for custom cutoffs.
+
+Attendance tables, recorded-time totals and department reports display durations as hours and minutes (for example, `8 h 25 min` or `45 min`), rounded to the nearest minute. Aggregates sum original elapsed times before rounding. CSV exports include both readable duration and a numeric total-minutes column; automatic and open visits remain excluded from confirmed time.
