@@ -54,7 +54,7 @@ internal class AttendanceSync(private val context: Context, private val db: Reco
     fun status(): Map<String, Any?> {
         val value = try { config() } catch (e: Exception) { null }
         return mapOf("connected" to (value!=null), "device" to value?.optString("name"), "location" to value?.optString("location"),
-            "lastSuccess" to prefs.getLong("lastSuccess",0), "pending" to db.pendingCount(), "running" to running.get(), "message" to prefs.getString("message", "Not connected to the admin website."))
+            "autoClockOutMinute" to db.autoClockOutMinute(), "lastSuccess" to prefs.getLong("lastSuccess",0), "pending" to db.pendingCount(), "running" to running.get(), "message" to prefs.getString("message", "Not connected to the admin website."))
     }
     @Synchronized fun kick() {
         if (!running.compareAndSet(false,true)) return
@@ -62,6 +62,8 @@ internal class AttendanceSync(private val context: Context, private val db: Reco
             try {
                 db.autoClockOut()
                 val value=config() ?: return@execute
+                val policy = request(value, "/api/kiosk/policy", "{}")
+                db.setAutoClockOutMinute(policy.getInt("autoClockOutMinute"))
                 for ((id,payload) in db.pendingSync()) {
                     val response = request(value, "/api/kiosk/events", payload)
                     check(response.optString("accepted")==id) { "Upload was not acknowledged. Updates remain queued." }
