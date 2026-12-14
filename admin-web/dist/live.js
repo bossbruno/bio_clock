@@ -1,4 +1,5 @@
-let liveLoaded=false;
+let liveLoaded=false,loadedRange='',reportStatus='Loading attendance…';
+function rangeQuery(){return new URLSearchParams({from:start,to:end}).toString();}
 async function liveAPI(path,body){const r=await fetch('/api/admin/'+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,cache:'no-store'});const data=await r.json().catch(()=>({error:'Sign in to the admin website and retry.'}));if(!r.ok)throw Error(data.error||'Request failed.');return data;}
 function liveDecorate(){
  document.querySelectorAll('[data-edit-visit]').forEach(b=>{
@@ -24,18 +25,21 @@ function liveDecorate(){
 }
 let refreshGeneration=0,refreshPending=false;
 async function loadLive(){
+ const range=rangeQuery();
  const generation=++refreshGeneration;
+ reportStatus='Loading attendance…';
+ if(loadedRange!==range)render();
  refreshPending=true;
  try{
-  const data=await liveAPI('state');
+  const data=await liveAPI('state?'+range);
   while(data.nextCursor!=null){
    if(generation!==refreshGeneration)return;
-   const page=await liveAPI('visits?before='+encodeURIComponent(data.nextCursor));
+   const page=await liveAPI('visits?'+range+'&before='+encodeURIComponent(data.nextCursor));
    data.visits.push(...page.visits);
    data.nextCursor=page.nextCursor;
   }
   if(generation!==refreshGeneration)return;
-  state={version:1,workers:data.workers.map(w=>({...w,department:w.department,location:w.location,active:true})),visits:data.visits.map(v=>({...v,id:v.id,worker:v.worker,arrival:new Date(v.arrival).toISOString(),departure:v.departure?new Date(v.departure).toISOString():null,clockOutReason:v.clock_out_reason,location:v.location,device:v.device_name})),devices:data.devices.map(d=>({id:d.id,name:d.name,location:d.location,revoked:!!d.revoked,lastSeen:d.last_seen})),locations:[...new Set([...data.devices.map(d=>d.location),...data.workers.map(w=>w.location).filter(Boolean)])],audit:data.audit,policy:data.policy};liveLoaded=true;render();}catch(e){if(generation!==refreshGeneration)return;const span=document.querySelector('.demo span');if(span)span.textContent='Could not refresh live data: '+e.message;toast(e.message);}finally{if(generation===refreshGeneration)refreshPending=false;}}
+  state={version:1,workers:data.workers.map(w=>({...w,department:w.department,location:w.location,active:true})),visits:data.visits.map(v=>({...v,id:v.id,worker:v.worker,arrival:new Date(v.arrival).toISOString(),departure:v.departure?new Date(v.departure).toISOString():null,clockOutReason:v.clock_out_reason,location:v.location,device:v.device_name})),devices:data.devices.map(d=>({id:d.id,name:d.name,location:d.location,revoked:!!d.revoked,lastSeen:d.last_seen})),locations:[...new Set([...data.devices.map(d=>d.location),...data.workers.map(w=>w.location).filter(Boolean)])],audit:data.audit,policy:data.policy};liveLoaded=true;loadedRange=range;render();}catch(e){if(generation!==refreshGeneration)return;reportStatus='Attendance could not be loaded. Use Refresh data to retry.';render();const span=document.querySelector('.demo span');if(span)span.textContent='Could not refresh live data: '+e.message;toast(e.message);}finally{if(generation===refreshGeneration)refreshPending=false;}}
 function pairingDialog(){const dialog=document.createElement('dialog');dialog.innerHTML='<form><div class="dialog-head"><h2>Register a kiosk</h2><button type="button" class="icon-button" aria-label="Close">×</button></div><div id="pairFields"><p>Use a distinct name for each shared phone or tablet.</p><label>Device name<input name="name" required maxlength="100" placeholder="Reception tablet"></label><label>Location<input name="location" required maxlength="100" value="Main office"></label></div><p class="pairError" role="alert"></p><div class="dialog-actions"><button class="primary" type="submit">Create connection code</button></div></form>';document.body.append(dialog);dialog.querySelector('.icon-button').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();dialog.querySelector('form').onsubmit=async e=>{e.preventDefault();const button=dialog.querySelector('button[type=submit]');button.disabled=true;try{const form=new FormData(e.target),data=await liveAPI('devices',{name:form.get('name'),location:form.get('location')});const fields=dialog.querySelector('#pairFields');fields.innerHTML='<p><strong>Copy this private code now.</strong> It is shown only once. In the Android app, tap the cloud icon → Admin connection → paste the code → Connect kiosk.</p><label>Private connection code<textarea readonly rows="6" spellcheck="false"></textarea></label><p>Keep this code off screenshots and messages. It permits this kiosk to upload attendance. Close this dialog after pairing.</p><button type="button" id="copyPair">Copy code</button>';fields.querySelector('textarea').value=data.bundle;fields.querySelector('#copyPair').onclick=async()=>{try{await navigator.clipboard.writeText(data.bundle);toast('Connection code copied.');}catch{fields.querySelector('textarea').select();toast('Select and copy the code manually.');}};dialog.querySelector('.dialog-actions').remove();await loadLive();}catch(err){dialog.querySelector('.pairError').textContent=err.message;button.disabled=false;}};dialog.showModal();}
 function editAdminWorker(id){
  const w=state.workers.find(w=>w.id===id);if(!w)return;
