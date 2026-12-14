@@ -9,13 +9,33 @@ function reviewedVisit(row){
  return {...original,originalArrival:original.arrival,originalDeparture:original.departure,originalReason:original.clock_out_reason,
   arrival:c.arrival,departure:c.departure,clock_out_reason:'corrected',correction:c};
 }
-async function visitPage(DB, before){
+function reportRange(params){
+ if(!params.has('from')&&!params.has('to'))return null; // Older dashboard clients.
+ const dates=['from','to'].map(key=>{
+  const value=params.get(key);
+  const ms=Date.parse(value+'T00:00:00Z');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(ms)||new Date(ms).toISOString().slice(0,10)!==value)
+   throw Error('Invalid report date.');
+  return ms;
+ });
+ const [start,end]=dates;
+ if(end<start||end-start>366*86400000)throw Error('Invalid report range.');
+ return [start,end+86400000];
+}
+async function visitPage(DB, before,range){
  const size=500;
  // The rowid is immutable across attendance corrections and kiosk retries.
+ const where=[],args=[];
+ if(range){
+  const arrival="COALESCE(json_extract(v.correction, '$.arrival'),v.arrival)";
+  where.push(arrival+'>=?',arrival+'<?');
+  args.push(...range);
+ }
+ if(before!==null){where.push('v.rowid < ?');args.push(before);}
  const query=DB.prepare(`SELECT v.rowid AS sequence,v.*,d.name AS device_name,d.location
   FROM visits v JOIN devices d ON d.id=v.device
-  ${before===null?'':'WHERE v.rowid < ?'} ORDER BY v.rowid DESC LIMIT ?`);
- const args=before===null?[size+1]:[before,size+1];
+  ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY v.rowid DESC LIMIT ?`);
+ args.push(size+1);
  const {results}=await query.bind(...args).all();
  const more=results.length>size;
  const rows=results.slice(0,size);
@@ -84,13 +104,14 @@ async function handle(req, config){
  if(path==='/api/admin/visits'&&req.method==='GET'){
   const before=Number(url.searchParams.get('before'));
   if(!Number.isSafeInteger(before)||before<1)return json({error:'Invalid visit cursor.'},400);
-  return json(await visitPage(DB,before));
+  return json(await visitPage(DB,before,reportRange(url.searchParams)));
  }
  if(path==='/api/admin/state'&&req.method==='GET'){
+  const range=reportRange(url.searchParams);
   await closeOverdueVisits(DB, config.now?.() ?? Date.now());
   const [workers,visits,devices,audit]=await Promise.all([
    DB.prepare('SELECT id,name,department,location,profile_revision FROM workers ORDER BY name').all(),
-   visitPage(DB,null),
+   visitPage(DB,null,range),
    DB.prepare('SELECT id,name,location,revoked,last_seen FROM devices ORDER BY created_at').all(),
    DB.prepare('SELECT action,at FROM audit ORDER BY at DESC LIMIT 100').all(),
   ]);
