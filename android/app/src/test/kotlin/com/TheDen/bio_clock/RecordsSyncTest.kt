@@ -122,4 +122,32 @@ class RecordsSyncTest {
         try { db.record("BC-001",1L); fail("Old visit should auto-close before confirmation") } catch (_: IllegalArgumentException) {}
         assertEquals(2,JSONObject(db.pendingSync().single().second).getInt("revision"));db.close()
     }
+
+    @Test fun cacheTracksCommittedFacesAndRejectsAmbiguousProbesAfterRestart() {
+        val db = Records(context)
+        val cache = db.warmCache()
+        assertEquals(0, cache.size)
+        enrol(db)
+        val other = FloatArray(128).apply { this[1] = 1f }
+        db.enrol("B","Second",listOf(other,other,other),"IT","HQ")
+        assertSame(cache, db.warmCache())
+        assertEquals("B", db.recognise(other)["id"])
+        try {
+            db.enrol("C","Duplicate",listOf(other,other,other),"IT","HQ")
+            fail("Duplicate accepted")
+        } catch (_: IllegalArgumentException) {}
+        assertEquals(6, db.diagnostics()["templates"])
+        assertEquals(3072L, db.diagnostics()["templateBytes"])
+        db.close()
+        Records(context).use { reopened ->
+            assertEquals("B", reopened.recognise(other)["id"])
+            other[0] = 0.7071f
+            other[1] = 0.7071f
+            try {
+                reopened.recognise(other)
+                fail("Ambiguous match accepted")
+            } catch (_: IllegalArgumentException) {}
+            assertEquals(0L, reopened.diagnostics()["visits"])
+        }
+    }
 }

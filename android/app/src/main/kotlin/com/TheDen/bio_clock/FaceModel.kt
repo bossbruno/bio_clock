@@ -11,6 +11,8 @@ import java.io.File
 import kotlin.math.sqrt
 
 internal object FaceModel {
+    @Volatile var timings: Map<String, Double> = emptyMap()
+        private set
     private lateinit var detector: FaceDetectorYN
     private lateinit var recogniser: FaceRecognizerSF
 
@@ -46,6 +48,7 @@ internal object FaceModel {
                 val scale = minOf(1.0, 800.0 / maxOf(image.width(), image.height()))
                 Imgproc.resize(image, small, Size(), scale, scale, Imgproc.INTER_AREA)
                 stage = "detection"
+                val start = System.nanoTime()
                 detector.setInputSize(small.size())
                 detector.detect(small, faces)
                 PilotDiagnostics.event(context, stage, "faces=${faces.rows()} image=${small.cols()}x${small.rows()}")
@@ -55,6 +58,7 @@ internal object FaceModel {
                 PilotDiagnostics.event(context, stage, "face_width=${faces.get(0, 2)[0]}")
                 require(faces.get(0, 2)[0] >= 80) { "Move closer to the camera." }
                 stage = "features"
+                val detected = System.nanoTime()
                 recogniser.alignCrop(small, faces, aligned)
                 recogniser.feature(aligned, feature)
                 val values = FloatArray(feature.total().toInt())
@@ -62,6 +66,7 @@ internal object FaceModel {
                 val norm = sqrt(values.sumOf { it.toDouble() * it })
                 require(values.size == 128 && norm.isFinite() && norm > 0) { "Could not read face features." }
                 PilotDiagnostics.event(context, stage, "extracted dimensions=${values.size}")
+                timings = mapOf("detectMs" to (detected-start)/1e6, "featureMs" to (System.nanoTime()-detected)/1e6)
                 return FloatArray(values.size) { (values[it] / norm).toFloat() }
             } finally { listOf(image, small, faces, aligned, feature).forEach { it.release() } }
         } catch (e: Exception) {

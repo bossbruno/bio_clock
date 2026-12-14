@@ -70,35 +70,52 @@ internal class Records(ctx: Context, private val clock: () -> Long = System::cur
         return count
     }
     private val cutoff = 0.42 // Pilot cosine threshold; validate on the target kiosk.
-    private fun score(a: FloatArray, b: FloatArray) = a.indices.sumOf { a[it].toDouble() * b[it] }
-    private fun ranked(probe: FloatArray): List<Map.Entry<String, Double>> {
-        val best = mutableMapOf<String, Double>()
-        readableDatabase.rawQuery("SELECT staff,vector FROM samples", null).use { c ->
-            PilotDiagnostics.event(context, "storage", "loaded_samples=${c.count}")
+    private var cached: FaceIndex? = null
+    private var matchMs: Double? = null
+    private var loadMs: Double? = null
+
+    @Synchronized fun warmCache(): FaceIndex {
+        cached?.let { return it }
+        val start = System.nanoTime()
+        val index = FaceIndex()
+        readableDatabase.rawQuery("SELECT staff,vector FROM samples ORDER BY rowid", null).use { c ->
             while (c.moveToNext()) {
-                val id = c.getString(0)
                 val blob = c.getBlob(1)
-                if (blob.size != 512) {
-                    PilotDiagnostics.event(context, "storage", "invalid_sample_bytes=${blob.size}")
-                    error("Stored face sample is invalid.")
-                }
+                require(blob.size == 512) { "Stored face sample is invalid." }
                 val buffer = ByteBuffer.wrap(blob)
-                val value = score(probe, FloatArray(128) { buffer.float })
-                best[id] = maxOf(best[id] ?: -1.0, value)
+                index.add(c.getString(0), FloatArray(128) { buffer.float })
             }
         }
-        return best.entries.sortedByDescending { it.value }
+        loadMs = (System.nanoTime() - start) / 1e6
+        cached = index
+        return index
     }
-    fun enrol(id: String, name: String, vectors: List<FloatArray>, department: String, location: String) {
+
+    @Synchronized override fun close() {
+        cached = null
+        super.close()
+    }
+
+    @Synchronized fun diagnostics(): Map<String, Any?> {
+        val index = warmCache()
+        val visits = readableDatabase.compileStatement("SELECT COUNT(*) FROM visits").use { it.simpleQueryForLong() }
+        return mapOf("employees" to index.size, "templates" to index.count,
+            "templateBytes" to index.count * 512L, "visits" to visits,
+            "loadMs" to loadMs, "matchMs" to matchMs) + FaceModel.timings
+    }
+
+    @Synchronized fun enrol(id: String, name: String, vectors: List<FloatArray>, department: String, location: String) {
         require(id.isNotBlank() && name.isNotBlank() && vectors.size == 3) { "Complete staff details and all three captures." }
         require(id.trim().length in 1..100 && name.trim().length in 1..160 && department.trim().length in 1..100 && location.trim().length in 1..100) { "Enter staff ID, name, department and assigned location within the field limits." }
+        val index = warmCache()
+        require(vectors.all { v -> v.size == 128 && v.all { it.isFinite() } })
         val db = writableDatabase
         db.beginTransaction()
         try {
             require(!db.rawQuery("SELECT id FROM staff WHERE id=?", arrayOf(id)).use { it.moveToFirst() }) { "Staff ID already enrolled." }
             for ((i, vector) in vectors.withIndex()) {
-                require(vectors.take(i).all { score(vector, it) >= cutoff }) { "Samples did not match. Capture the same person three times." }
-                require((ranked(vector).firstOrNull()?.value ?: -1.0) < cutoff) { "This face resembles an existing enrolment." }
+                require(vectors.take(i).all { FaceIndex.score(vector, it) >= cutoff }) { "Samples did not match. Capture the same person three times." }
+                require((index.topTwo(vector).firstOrNull()?.value ?: -1.0) < cutoff) { "This face resembles an existing enrolment." }
             }
             db.insertOrThrow("staff", null, ContentValues().apply { put("id", id); put("name", name.trim()); put("department", department.trim()); put("location", location.trim()) })
             for (v in vectors) {
@@ -109,6 +126,7 @@ internal class Records(ctx: Context, private val clock: () -> Long = System::cur
             queueWorker(db, id, name.trim(), department.trim(), location.trim())
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+        vectors.forEach { index.add(id, it) }
         PilotDiagnostics.event(context, "storage", "enrolment_committed samples=${vectors.size}")
     }
     private fun queueWorker(db: SQLiteDatabase, id: String, name: String, department: String, location: String) {
@@ -135,13 +153,16 @@ internal class Records(ctx: Context, private val clock: () -> Long = System::cur
             db.setTransactionSuccessful()
         } finally {db.endTransaction()}
     }
-    fun recognise(probe: FloatArray): Map<String, Any?> {
+    @Synchronized fun recognise(probe: FloatArray): Map<String, Any?> {
         autoClockOut()
-        val ranks = ranked(probe)
+        val index = warmCache()
+        val start = System.nanoTime()
+        val ranks = index.topTwo(probe)
+        matchMs = (System.nanoTime() - start) / 1e6
         require(ranks.isNotEmpty()) { "Enrol a staff member first." }
         val first = ranks.first()
         PilotDiagnostics.event(context, "matching",
-            "candidates=${ranks.size} best=${first.value} runner_up=${ranks.getOrNull(1)?.value} cutoff=$cutoff margin=0.06")
+            "candidates=${index.size} best=${first.value} runner_up=${ranks.getOrNull(1)?.value} cutoff=$cutoff margin=0.06")
         require(first.value >= cutoff && (ranks.size == 1 || first.value - ranks[1].value >= 0.06)) { "Face match uncertain. Try again." }
         val name = readableDatabase.rawQuery("SELECT name FROM staff WHERE id=?", arrayOf(first.key)).use { it.moveToFirst(); it.getString(0) }
         PilotDiagnostics.event(context, "matching", "accepted")
