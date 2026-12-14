@@ -9,6 +9,18 @@ function reviewedVisit(row){
  return {...original,originalArrival:original.arrival,originalDeparture:original.departure,originalReason:original.clock_out_reason,
   arrival:c.arrival,departure:c.departure,clock_out_reason:'corrected',correction:c};
 }
+async function visitPage(DB, before){
+ const size=500;
+ // The rowid is immutable across attendance corrections and kiosk retries.
+ const query=DB.prepare(`SELECT v.rowid AS sequence,v.*,d.name AS device_name,d.location
+  FROM visits v JOIN devices d ON d.id=v.device
+  ${before===null?'':'WHERE v.rowid < ?'} ORDER BY v.rowid DESC LIMIT ?`);
+ const args=before===null?[size+1]:[before,size+1];
+ const {results}=await query.bind(...args).all();
+ const more=results.length>size;
+ const rows=results.slice(0,size);
+ return {visits:rows.map(reviewedVisit),nextCursor:more?rows.at(-1).sequence:null};
+}
 async function handle(req, config){
  const {DB,ADMIN_EMAIL,KIOSK_GATEWAY_TOKEN}=config;const url=new URL(req.url),path=url.pathname;
  if(!DB)return json({error:'Database unavailable.'},503);
@@ -69,15 +81,20 @@ async function handle(req, config){
  const user=req.headers.get('oai-authenticated-user-id'),email=req.headers.get('oai-authenticated-user-email');
  if(!user||!email||!ADMIN_EMAIL||email.toLowerCase()!==ADMIN_EMAIL.toLowerCase())return json({error:'Administrator sign-in required.'},403);
  if(req.method!=='GET'&&req.headers.get('origin')!==url.origin)return json({error:'Same-origin request required.'},403);
+ if(path==='/api/admin/visits'&&req.method==='GET'){
+  const before=Number(url.searchParams.get('before'));
+  if(!Number.isSafeInteger(before)||before<1)return json({error:'Invalid visit cursor.'},400);
+  return json(await visitPage(DB,before));
+ }
  if(path==='/api/admin/state'&&req.method==='GET'){
   await closeOverdueVisits(DB, config.now?.() ?? Date.now());
   const [workers,visits,devices,audit]=await Promise.all([
    DB.prepare('SELECT id,name,department,location,profile_revision FROM workers ORDER BY name').all(),
-   DB.prepare('SELECT v.*,d.name AS device_name,d.location FROM visits v JOIN devices d ON d.id=v.device ORDER BY arrival DESC LIMIT 10000').all(),
+   visitPage(DB,null),
    DB.prepare('SELECT id,name,location,revoked,last_seen FROM devices ORDER BY created_at').all(),
    DB.prepare('SELECT action,at FROM audit ORDER BY at DESC LIMIT 100').all(),
   ]);
-  return json({workers:workers.results,visits:visits.results.map(reviewedVisit),devices:devices.results,audit:audit.results,policy:await readPolicy(DB),limit:10000});
+  return json({workers:workers.results,...visits,devices:devices.results,audit:audit.results,policy:await readPolicy(DB)});
  }
  if(path==='/api/admin/attendance/correct'&&req.method==='POST'){
   const {id,arrival,departure,reason,revision,previous}=await body(req);
