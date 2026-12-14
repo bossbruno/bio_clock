@@ -139,7 +139,8 @@ class RecordsSyncTest {
         assertEquals(6, db.diagnostics()["templates"])
         assertEquals(3072L, db.diagnostics()["templateBytes"])
         db.close()
-        Records(context).use { reopened ->
+        val reopened = Records(context)
+        try {
             assertEquals("B", reopened.recognise(other)["id"])
             other[0] = 0.7071f
             other[1] = 0.7071f
@@ -148,6 +149,6 @@ class RecordsSyncTest {
                 fail("Ambiguous match accepted")
             } catch (_: IllegalArgumentException) {}
             assertEquals(0L, reopened.diagnostics()["visits"])
-        }
+        } finally { reopened.close() }
     }
 }
