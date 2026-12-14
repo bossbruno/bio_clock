@@ -250,3 +250,26 @@ test('reports can traverse more than 10,000 visits without duplicates or gaps',a
   assert.equal(ids.at(-1),event.visitId);
  }finally{db.close();}
 });
+
+test('report dates select effective arrivals across pages and include the whole final day',async()=>{
+ const {db,config}=await setup();
+ try{
+  const start=Date.parse('2026-12-01T00:00:00Z'),end=start+86400000;
+  const insert=db.prepare('INSERT INTO visits(id,worker,device,arrival,departure,revision,received_at,correction) VALUES(?,?,?,?,?,2,?,?)');
+  const add=(id,at,corrected)=>insert.run(id,'worker','device-1',at,at+1,'now',corrected==null?null:JSON.stringify({arrival:corrected,departure:corrected+1}));
+  add('moved-in',start-1,start);
+  add('moved-out',start,end);
+  add('too-late',end);
+  add('too-early',start-1);
+  for(let i=0;i<500;i++)add('inside-'+i,end-1);
+  const range='from=2026-12-01&to=2026-12-01';
+  const get=path=>handleRequest(new Request(origin+'/api/admin/'+path,{headers:adminHeaders}),config);
+  const first=await (await get('state?'+range)).json();
+  assert.equal(first.visits.length,500);
+  const second=await (await get('visits?'+range+'&before='+first.nextCursor)).json();
+  assert.deepEqual(second.visits.map(v=>v.id),['moved-in']);
+  assert.equal(second.nextCursor,null);
+  assert.ok(first.visits.every(v=>v.id.startsWith('inside-')));
+  assert.equal((await get('state?from=2026-02-30&to=2026-03-01')).status,400);
+ }finally{db.close();}
+});
