@@ -53,7 +53,7 @@ internal object FaceModel {
                 detector.detect(small, faces)
                 PilotDiagnostics.event(context, stage, "faces=${faces.rows()} image=${small.cols()}x${small.rows()}")
                 require(faces.rows() == 1) {
-                    if (faces.empty()) "No face found. Look towards the front camera." else "Only one face should be visible."
+                    if (faces.empty()) "No face detected. Centre your face in the oval. If a bright window is behind you, turn the kiosk so the light falls on your face." else "Only one face should be visible."
                 }
                 PilotDiagnostics.event(context, stage, "face_width=${faces.get(0, 2)[0]}")
                 require(faces.get(0, 2)[0] >= 80) { "Move closer to the camera." }

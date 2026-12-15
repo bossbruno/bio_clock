@@ -134,6 +134,7 @@ class _AttendanceState extends State<Attendance> with WidgetsBindingObserver {
   int tab = 0;
   bool busy = false;
   String message = '';
+  bool messageIsError = false;
   static const titles = ['Your workday starts here.', 'Enrol a new worker'];
 
   @override
@@ -151,6 +152,7 @@ class _AttendanceState extends State<Attendance> with WidgetsBindingObserver {
     if (busy) return;
     setState(() {
       busy = true;
+      messageIsError = false;
       message = '';
     });
     try {
@@ -159,9 +161,10 @@ class _AttendanceState extends State<Attendance> with WidgetsBindingObserver {
     } on PlatformException catch (e) {
       if (e.message == 'Administrator login required.') await lock();
       if (mounted) {
-        setState(
-          () => message = e.message ?? 'Could not complete the request.',
-        );
+        setState(() {
+          messageIsError = true;
+          message = e.message ?? 'Could not complete the request.';
+        });
       }
     } on MissingPluginException {
       if (mounted) {
@@ -229,7 +232,7 @@ class _AttendanceState extends State<Attendance> with WidgetsBindingObserver {
 
   Future<String> clock() async {
     final sample = await capture(
-      'Look towards the camera and capture your face.',
+      'Centre your face in the oval. Hold still and tap Capture face.',
     );
     if (sample == null) return 'Scan cancelled.';
     final match = (await api.invokeMapMethod<String, dynamic>('recognise', {
@@ -395,10 +398,33 @@ class _AttendanceState extends State<Attendance> with WidgetsBindingObserver {
                     child: Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: const Color(0xffe9f1eb),
+                        color: messageIsError
+                            ? const Color(0xffffe6dd)
+                            : const Color(0xffe9f1eb),
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: Text(message),
+                      child: Row(
+                        children: [
+                          Icon(
+                            messageIsError
+                                ? Icons.error_outline
+                                : Icons.info_outline,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              message,
+                              style: TextStyle(
+                                fontSize: tablet ? 26 : 20,
+                                fontWeight: FontWeight.w700,
+                                color: messageIsError
+                                    ? const Color(0xff762800)
+                                    : const Color(0xff143e36),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
