@@ -36,7 +36,8 @@ class FaceCapture : ComponentActivity() {
         val teal = android.graphics.Color.rgb(22,107,91)
         status = TextView(this).apply {
             text = intent.getStringExtra("prompt")
-            textSize = if (tablet) 24f else 18f
+            setTypeface(null,android.graphics.Typeface.BOLD)
+            textSize = if (tablet) 28f else 21f
             setTextColor(ink)
             accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
             setPadding(0, dp(16), 0, dp(16))
@@ -105,8 +106,19 @@ class FaceCapture : ComponentActivity() {
                 val provider = future.get()
                 val feed = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
                 val shot = ImageCapture.Builder().build()
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, feed, shot)
+                val bound = provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, feed, shot)
                 PilotDiagnostics.event(this, "camera", "bound lens=front")
+                // Meter the centre of the guide so a bright background has less influence.
+                preview.previewStreamState.observe(this) { stream ->
+                    if (stream == PreviewView.StreamState.STREAMING && preview.width > 0 && preview.height > 0) {
+                        val centre = preview.meteringPointFactory.createPoint(preview.width / 2f, preview.height / 2f, 0.28f)
+                        val meter = FocusMeteringAction.Builder(centre, FocusMeteringAction.FLAG_AE)
+                            .disableAutoCancel().build()
+                        if (bound.cameraInfo.isFocusMeteringSupported(meter)) {
+                            bound.cameraControl.startFocusAndMetering(meter)
+                        }
+                    }
+                }
                 camera = shot
                 button.isEnabled = true
             } catch (e: Exception) {
@@ -160,8 +172,9 @@ class FaceCapture : ComponentActivity() {
     private fun retry(message: String) = runOnUiThread {
         if (!isDestroyed && !isFinishing) {
             scanOverlay.setProcessing(false)
+            status.setTextColor(android.graphics.Color.rgb(132,42,14))
             status.text = message
-            button.text = "Capture face"
+            button.text = "Try capture again"
             button.isEnabled = true
         }
     }
