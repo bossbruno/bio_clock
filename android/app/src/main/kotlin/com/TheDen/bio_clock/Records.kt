@@ -162,11 +162,11 @@ internal class Records(ctx: Context, private val clock: () -> Long = System::cur
         val start = System.nanoTime()
         val ranks = index.topTwo(probe)
         matchMs = (System.nanoTime() - start) / 1e6
-        require(ranks.isNotEmpty()) { "Enrol a staff member first." }
+        require(ranks.isNotEmpty()) { "No workers are enrolled on this kiosk. Ask an administrator to enrol you here." }
         val first = ranks.first()
         PilotDiagnostics.event(context, "matching",
             "candidates=${index.size} best=${first.value} runner_up=${ranks.getOrNull(1)?.value} cutoff=$cutoff margin=0.06")
-        require(first.value >= cutoff && (ranks.size == 1 || first.value - ranks[1].value >= 0.06)) { "Face match uncertain. Try again." }
+        require(first.value >= cutoff && (ranks.size == 1 || first.value - ranks[1].value >= 0.06)) { "Face not recognised. Face the light and scan again. If this keeps happening, ask an administrator to check your enrolment." }
         val name = readableDatabase.rawQuery("SELECT name FROM staff WHERE id=?", arrayOf(first.key)).use { it.moveToFirst(); it.getString(0) }
         PilotDiagnostics.event(context, "matching", "accepted")
         return mapOf("id" to first.key, "name" to name, "visit" to openVisit(first.key))
